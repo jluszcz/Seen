@@ -16,6 +16,7 @@ import {
     localIsoDate,
     isTodayShortcut,
     holdOrder,
+    heldIdsAfterSave,
 } from '../../frontend/utils.js';
 
 // ---------------------------------------------------------------------------
@@ -557,5 +558,23 @@ describe('holdOrder', () => {
 
     it('appends rows not in heldIds in sorted order', () => {
         expect(holdOrder([c, a, b], ['b'])).toEqual([b, c, a]);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// heldIdsAfterSave
+// ---------------------------------------------------------------------------
+
+describe('heldIdsAfterSave', () => {
+    it('starts a hold from the captured order when none is held', () => {
+        expect(heldIdsAfterSave(null, ['a', 'b'], 0, 0)).toEqual(['a', 'b']);
+    });
+
+    it('keeps an existing hold', () => {
+        expect(heldIdsAfterSave(['b', 'a'], ['a', 'b'], 0, 0)).toEqual(['b', 'a']);
+    });
+
+    it('does not restart a hold released while the save was in flight', () => {
+        expect(heldIdsAfterSave(null, ['a', 'b'], 0, 1)).toBe(null);
     });
 });

@@ -196,3 +196,12 @@ export function holdOrder(sorted, heldIds) {
     const heldSet = new Set(heldIds);
     return [...held, ...sorted.filter((item) => !heldSet.has(item.id))];
 }
+
+// The hold to keep once an inline save resolves. `capturedIds` is the order
+// shown before the save; the epochs count hold releases before and after the
+// await, because a click that blurs an open cell starts its save before the
+// click's own release runs, and that save must not bring the hold back.
+export function heldIdsAfterSave(currentIds, capturedIds, epochAtSave, epochNow) {
+    if (epochAtSave !== epochNow) return currentIds;
+    return currentIds ?? capturedIds;
+}

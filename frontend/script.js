@@ -19,6 +19,7 @@ import {
     localIsoDate,
     isTodayShortcut,
     holdOrder,
+    heldIdsAfterSave,
     PAGE_SIZE,
 } from './utils.js';
 
@@ -640,6 +641,11 @@ function App() {
     const [applyingBatch, setApplyingBatch] = useState(false);
     // Row order captured at the first inline save; null when the table sorts live.
     const [heldIds, setHeldIds] = useState(null);
+    const holdEpochRef = useRef(0);
+    const releaseHold = useCallback(() => {
+        holdEpochRef.current += 1;
+        setHeldIds(null);
+    }, []);
     const clearAutoEditId = useCallback(() => setAutoEditId(null), []);
     const { theme, toggle: toggleTheme } = useTheme();
 
@@ -731,8 +737,8 @@ function App() {
 
     const enterBatchMode = useCallback(() => {
         setBatchMode(true);
-        setHeldIds(null);
-    }, []);
+        releaseHold();
+    }, [releaseHold]);
     const exitBatchMode = useCallback(() => {
         setBatchMode(false);
         setSelectedIds(new Set());
@@ -752,8 +758,8 @@ function App() {
     // Any change to what the table shows ends the hold, so a held order never
     // outlives the view it was captured from.
     useEffect(() => {
-        setHeldIds(null);
-    }, [category, sortColumn, sortDir, filters]);
+        releaseHold();
+    }, [category, sortColumn, sortDir, filters, releaseHold]);
 
     const switchCategory = (name) => {
         if (name === category) return;
@@ -827,7 +833,7 @@ function App() {
                 }),
             });
             setItems((cur) => [item, ...cur]);
-            setHeldIds(null);
+            releaseHold();
             setRenderedCount(PAGE_SIZE);
             setAutoEditId(item.id);
         } catch (err) {
@@ -837,6 +843,7 @@ function App() {
 
     const saveField = async (id, field, value) => {
         setError(null);
+        const epoch = holdEpochRef.current;
         try {
             const { item } = await api(`/api/items/${id}`, {
                 method: 'PUT',
@@ -846,7 +853,7 @@ function App() {
             setItems((cur) => cur.map((i) => (i.id === id ? item : i)));
             // Keep rows where they were before this save, so the edited row
             // doesn't jump away while its other cells are still being edited.
-            setHeldIds((h) => h ?? displayedIds);
+            setHeldIds((h) => heldIdsAfterSave(h, displayedIds, epoch, holdEpochRef.current));
         } catch (err) {
             setError(err.message);
         }
@@ -990,7 +997,7 @@ function App() {
                                     html`<button
                                         class="resort-btn"
                                         title="Rows stay in place after edits; click to re-sort"
-                                        onClick=${() => setHeldIds(null)}
+                                        onClick=${releaseHold}
                                     >
                                         Re-sort
                                     </button>`

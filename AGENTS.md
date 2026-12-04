@@ -10,7 +10,7 @@ This file provides guidance to AI coding agents when working with code in this r
 
 - `frontend/` — Preact + htm frontend source
     - `script.js` — `App` component + child components managing all state and rendering
-    - `utils.js` — Pure helpers (`filterItems`, `sortItems`, `hasNotes`, `formatDate`, `toCsv`, `computeSelectAllState`, `toggleAllVisible`, `buildBatchUpdates`, `categoryDeletionEffects`, `describeSelection`, `deselectId`, `storedTheme`, `readStoredTheme`, `writeStoredTheme`, `localIsoDate`, `isTodayShortcut`, `holdOrder`, `PAGE_SIZE`); shared with tests
+    - `utils.js` — Pure helpers (`filterItems`, `sortItems`, `hasNotes`, `formatDate`, `toCsv`, `computeSelectAllState`, `toggleAllVisible`, `buildBatchUpdates`, `categoryDeletionEffects`, `describeSelection`, `deselectId`, `storedTheme`, `readStoredTheme`, `writeStoredTheme`, `localIsoDate`, `isTodayShortcut`, `holdOrder`, `heldIdsAfterSave`, `PAGE_SIZE`); shared with tests
     - `styles.css` — Minimal, neutral styling
 - `public/` — Served static assets
     - `index.html` — App shell that loads the bundled script
@@ -135,7 +135,7 @@ Two tables:
 
 ### Frontend
 
-- `App` (Preact functional component) owns top-level state (categories, current category, items, sort, filters, rendered count, `batchMode`, `selectedIds`, `batchDate`/`batchNotes`/`batchClearNotes`, `applyingBatch`); cell-level edit and in-flight save state lives in `EditableCell`; theme lives in the `useTheme` hook
+- `App` (Preact functional component) owns top-level state (categories, current category, items, sort, filters, rendered count, `batchMode`, `selectedIds`, `batchDate`/`batchNotes`/`batchClearNotes`, `applyingBatch`, `heldIds`); cell-level edit and in-flight save state lives in `EditableCell`; theme lives in the `useTheme` hook
 - Notes column is hidden per-category when all `notes` values are null
 - Inline editing: click a cell → input appears; Enter/blur saves; Escape cancels (cancel uses a `cancelledRef` flag so the synthetic `onBlur` becomes a no-op on Escape)
 - Per-column filters in a second header row; date filter matches both ISO (`2026-01`) and locale (`Jan`) substrings
@@ -143,7 +143,7 @@ Two tables:
 - Infinite scroll: client renders 25 rows initially, appends another 25 as an `IntersectionObserver` sentinel enters the viewport
 - Batch edit mode: select rows, then set a date and/or notes on all of them with one `PUT` per row. Selections deliberately survive filtering (`toggleAllVisible`), so the panel labels how many are hidden (`describeSelection`)
 - CSV export of the current category's filtered rows, in the order shown (`toCsv`)
-- After an inline save, the row order is held (`heldIds`, applied by `holdOrder`) so an edited row doesn't jump away mid-edit. The hold ends via the toolbar's Re-sort button, a sort/filter/category change, entering batch mode, or adding a row. It deliberately does not end when another row is edited: that re-sort would shift rows under the pointer
+- After an inline save, the row order is held (`heldIds`, applied by `holdOrder`) so an edited row doesn't jump away mid-edit. The hold ends via the toolbar's Re-sort button, a sort/filter/category change, entering batch mode, or adding a row. It deliberately does not end when another row is edited: that re-sort would shift rows under the pointer. Every release goes through `releaseHold`, which bumps an epoch so a save already in flight (blur fires on the mousedown of the releasing click) cannot restore the hold (`heldIdsAfterSave`)
 - Light/dark theme toggle following `prefers-color-scheme` until the user overrides it; the override lives in `localStorage`, read through `storedTheme`/`readStoredTheme` because storage access throws outright in some browsers
 
 **Batch state resets from a single `useEffect` keyed on `category`.** Resetting it per handler is how selections from one category once survived into another, where Apply silently updated rows the user could no longer see. Any new path that changes the category is covered automatically; do not reintroduce per-handler resets.
