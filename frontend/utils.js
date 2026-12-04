@@ -185,3 +185,14 @@ export function isTodayShortcut(event) {
         !event.altKey
     );
 }
+
+// Displays `sorted` in a previously captured id order, so rows edited inline
+// stay put until the hold is released. Ids that have since been deleted or
+// filtered out are dropped; rows the order never saw go last.
+export function holdOrder(sorted, heldIds) {
+    if (!heldIds) return sorted;
+    const byId = new Map(sorted.map((item) => [item.id, item]));
+    const held = heldIds.map((id) => byId.get(id)).filter(Boolean);
+    const heldSet = new Set(heldIds);
+    return [...held, ...sorted.filter((item) => !heldSet.has(item.id))];
+}

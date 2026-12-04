@@ -15,6 +15,7 @@ import {
     storedTheme,
     localIsoDate,
     isTodayShortcut,
+    holdOrder,
 } from '../../frontend/utils.js';
 
 // ---------------------------------------------------------------------------
@@ -525,5 +526,36 @@ describe('isTodayShortcut', () => {
     it('ignores other keys', () => {
         expect(isTodayShortcut({ key: 'Enter' })).toBe(false);
         expect(isTodayShortcut({ key: '1' })).toBe(false);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// holdOrder
+// ---------------------------------------------------------------------------
+
+describe('holdOrder', () => {
+    const a = { id: 'a' };
+    const b = { id: 'b' };
+    const c = { id: 'c' };
+
+    it('returns sorted unchanged when heldIds is null', () => {
+        const sorted = [a, b];
+        expect(holdOrder(sorted, null)).toBe(sorted);
+    });
+
+    it('orders rows by heldIds', () => {
+        expect(holdOrder([c, a, b], ['a', 'b', 'c'])).toEqual([a, b, c]);
+    });
+
+    it('uses the current item objects, not stale ones', () => {
+        expect(holdOrder([{ id: 'a', date: 'new' }], ['a'])[0].date).toBe('new');
+    });
+
+    it('drops held ids no longer present', () => {
+        expect(holdOrder([b], ['a', 'b'])).toEqual([b]);
+    });
+
+    it('appends rows not in heldIds in sorted order', () => {
+        expect(holdOrder([c, a, b], ['b'])).toEqual([b, c, a]);
     });
 });

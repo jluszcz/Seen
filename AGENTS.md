@@ -10,7 +10,7 @@ This file provides guidance to AI coding agents when working with code in this r
 
 - `frontend/` — Preact + htm frontend source
     - `script.js` — `App` component + child components managing all state and rendering
-    - `utils.js` — Pure helpers (`filterItems`, `sortItems`, `hasNotes`, `formatDate`, `toCsv`, `computeSelectAllState`, `toggleAllVisible`, `buildBatchUpdates`, `categoryDeletionEffects`, `describeSelection`, `deselectId`, `storedTheme`, `readStoredTheme`, `writeStoredTheme`, `localIsoDate`, `isTodayShortcut`, `PAGE_SIZE`); shared with tests
+    - `utils.js` — Pure helpers (`filterItems`, `sortItems`, `hasNotes`, `formatDate`, `toCsv`, `computeSelectAllState`, `toggleAllVisible`, `buildBatchUpdates`, `categoryDeletionEffects`, `describeSelection`, `deselectId`, `storedTheme`, `readStoredTheme`, `writeStoredTheme`, `localIsoDate`, `isTodayShortcut`, `holdOrder`, `PAGE_SIZE`); shared with tests
     - `styles.css` — Minimal, neutral styling
 - `public/` — Served static assets
     - `index.html` — App shell that loads the bundled script
