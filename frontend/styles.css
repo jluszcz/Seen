@@ -501,7 +501,8 @@ tr:hover .delete-btn,
     color: var(--text-faint);
 }
 
-.batch-toggle-btn {
+.batch-toggle-btn,
+.resort-btn {
     padding: 8px 16px;
     background: var(--surface);
     color: var(--text);
@@ -513,7 +514,8 @@ tr:hover .delete-btn,
     transition: all 0.15s;
 }
 
-.batch-toggle-btn:hover {
+.batch-toggle-btn:hover,
+.resort-btn:hover {
     border-color: var(--text-subtle);
 }
 

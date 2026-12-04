@@ -142,7 +142,8 @@ Two tables:
 - Pressing `t` in any date input (inline cell or batch panel) fills in today's local date (`isTodayShortcut`, `localIsoDate`); modified presses like Cmd+T pass through
 - Infinite scroll: client renders 25 rows initially, appends another 25 as an `IntersectionObserver` sentinel enters the viewport
 - Batch edit mode: select rows, then set a date and/or notes on all of them with one `PUT` per row. Selections deliberately survive filtering (`toggleAllVisible`), so the panel labels how many are hidden (`describeSelection`)
-- CSV export of the current category's filtered, sorted rows (`toCsv`)
+- CSV export of the current category's filtered rows, in the order shown (`toCsv`)
+- After an inline save, the row order is held (`heldIds`, applied by `holdOrder`) so an edited row doesn't jump away mid-edit. The hold ends via the toolbar's Re-sort button, a sort/filter/category change, entering batch mode, or adding a row. It deliberately does not end when another row is edited: that re-sort would shift rows under the pointer
 - Light/dark theme toggle following `prefers-color-scheme` until the user overrides it; the override lives in `localStorage`, read through `storedTheme`/`readStoredTheme` because storage access throws outright in some browsers
 
 **Batch state resets from a single `useEffect` keyed on `category`.** Resetting it per handler is how selections from one category once survived into another, where Apply silently updated rows the user could no longer see. Any new path that changes the category is covered automatically; do not reintroduce per-handler resets.
