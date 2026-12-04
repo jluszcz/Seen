@@ -18,6 +18,8 @@ import {
     writeStoredTheme,
     localIsoDate,
     isTodayShortcut,
+    holdOrder,
+    heldIdsAfterSave,
     PAGE_SIZE,
 } from './utils.js';
 
@@ -637,6 +639,13 @@ function App() {
     const [batchNotes, setBatchNotes] = useState('');
     const [batchClearNotes, setBatchClearNotes] = useState(false);
     const [applyingBatch, setApplyingBatch] = useState(false);
+    // Row order captured at the first inline save; null when the table sorts live.
+    const [heldIds, setHeldIds] = useState(null);
+    const holdEpochRef = useRef(0);
+    const releaseHold = useCallback(() => {
+        holdEpochRef.current += 1;
+        setHeldIds(null);
+    }, []);
     const clearAutoEditId = useCallback(() => setAutoEditId(null), []);
     const { theme, toggle: toggleTheme } = useTheme();
 
@@ -691,21 +700,22 @@ function App() {
         () => sortItems(filtered, sortColumn, sortDir),
         [filtered, sortColumn, sortDir],
     );
-    const visible = useMemo(() => sorted.slice(0, renderedCount), [sorted, renderedCount]);
+    const displayed = useMemo(() => holdOrder(sorted, heldIds), [sorted, heldIds]);
+    const visible = useMemo(() => displayed.slice(0, renderedCount), [displayed, renderedCount]);
     const hasActiveFilter = Object.values(filters).some((v) => v && v.length > 0);
 
     // Select-all reflects the post-filter set, not the currently-rendered page.
-    // Selections of items outside `sorted` (e.g., filtered out after being
+    // Selections of items outside `displayed` (e.g., filtered out after being
     // selected) are preserved internally but ignored by this state.
-    const sortedIds = useMemo(() => sorted.map((i) => i.id), [sorted]);
+    const displayedIds = useMemo(() => displayed.map((i) => i.id), [displayed]);
     const selectAllState = useMemo(
-        () => computeSelectAllState(selectedIds, sortedIds),
-        [selectedIds, sortedIds],
+        () => computeSelectAllState(selectedIds, displayedIds),
+        [selectedIds, displayedIds],
     );
     // Apply acts on every selected id, including ones the filter is hiding.
     const selectionLabel = useMemo(
-        () => describeSelection(selectedIds, sortedIds),
-        [selectedIds, sortedIds],
+        () => describeSelection(selectedIds, displayedIds),
+        [selectedIds, displayedIds],
     );
 
     // renderedCount is a dependency so the observer is recreated after each
@@ -717,15 +727,18 @@ function App() {
         const observer = new IntersectionObserver(
             (entries) => {
                 if (!entries[0].isIntersecting) return;
-                setRenderedCount((c) => (c < sorted.length ? c + PAGE_SIZE : c));
+                setRenderedCount((c) => (c < displayed.length ? c + PAGE_SIZE : c));
             },
             { rootMargin: '200px' },
         );
         observer.observe(sentinel);
         return () => observer.disconnect();
-    }, [sorted.length, renderedCount]);
+    }, [displayed.length, renderedCount]);
 
-    const enterBatchMode = useCallback(() => setBatchMode(true), []);
+    const enterBatchMode = useCallback(() => {
+        setBatchMode(true);
+        releaseHold();
+    }, [releaseHold]);
     const exitBatchMode = useCallback(() => {
         setBatchMode(false);
         setSelectedIds(new Set());
@@ -741,6 +754,12 @@ function App() {
     useEffect(() => {
         exitBatchMode();
     }, [category, exitBatchMode]);
+
+    // Any change to what the table shows ends the hold, so a held order never
+    // outlives the view it was captured from.
+    useEffect(() => {
+        releaseHold();
+    }, [category, sortColumn, sortDir, filters, releaseHold]);
 
     const switchCategory = (name) => {
         if (name === category) return;
@@ -814,6 +833,7 @@ function App() {
                 }),
             });
             setItems((cur) => [item, ...cur]);
+            releaseHold();
             setRenderedCount(PAGE_SIZE);
             setAutoEditId(item.id);
         } catch (err) {
@@ -823,6 +843,7 @@ function App() {
 
     const saveField = async (id, field, value) => {
         setError(null);
+        const epoch = holdEpochRef.current;
         try {
             const { item } = await api(`/api/items/${id}`, {
                 method: 'PUT',
@@ -830,6 +851,9 @@ function App() {
                 body: JSON.stringify({ [field]: value }),
             });
             setItems((cur) => cur.map((i) => (i.id === id ? item : i)));
+            // Keep rows where they were before this save, so the edited row
+            // doesn't jump away while its other cells are still being edited.
+            setHeldIds((h) => heldIdsAfterSave(h, displayedIds, epoch, holdEpochRef.current));
         } catch (err) {
             setError(err.message);
         }
@@ -874,8 +898,8 @@ function App() {
     }, []);
 
     const toggleSelectAll = useCallback(() => {
-        setSelectedIds((prev) => toggleAllVisible(prev, sortedIds));
-    }, [sortedIds]);
+        setSelectedIds((prev) => toggleAllVisible(prev, displayedIds));
+    }, [displayedIds]);
 
     const applyBatch = useCallback(async () => {
         if (applyingBatch) return;
@@ -929,10 +953,10 @@ function App() {
         }
     }, [applyingBatch, batchDate, batchNotes, batchClearNotes, selectedIds, exitBatchMode]);
 
-    // Export the current category's rows as currently filtered and sorted (not
-    // limited by the infinite-scroll page). Named after the category slug.
+    // Export the current category's rows as currently filtered and in the order
+    // shown (not limited by the infinite-scroll page). Named after the category slug.
     const downloadCsv = useCallback(() => {
-        const csv = toCsv(sorted);
+        const csv = toCsv(displayed);
         // Prepend a UTF-8 BOM so Excel reads accented characters correctly.
         const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -943,7 +967,7 @@ function App() {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-    }, [sorted, category]);
+    }, [displayed, category]);
 
     return html`
         <div class="container">
@@ -954,7 +978,7 @@ function App() {
                 onAdd=${addCategory}
                 onDelete=${deleteCategory}
                 onDownload=${downloadCsv}
-                downloadDisabled=${sorted.length === 0}
+                downloadDisabled=${displayed.length === 0}
                 theme=${theme}
                 onToggleTheme=${toggleTheme}
             />
@@ -968,6 +992,16 @@ function App() {
                     html`
                         <div id="table-area">
                             <div class="table-toolbar">
+                                ${
+                                    heldIds &&
+                                    html`<button
+                                        class="resort-btn"
+                                        title="Rows stay in place after edits; click to re-sort"
+                                        onClick=${releaseHold}
+                                    >
+                                        Re-sort
+                                    </button>`
+                                }
                                 <button class="add-btn" onClick=${addRow}>+ Add</button>
                                 <button
                                     class=${'batch-toggle-btn' + (batchMode ? ' active' : '')}

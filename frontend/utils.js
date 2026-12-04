@@ -185,3 +185,23 @@ export function isTodayShortcut(event) {
         !event.altKey
     );
 }
+
+// Displays `sorted` in a previously captured id order, so rows edited inline
+// stay put until the hold is released. Ids that have since been deleted or
+// filtered out are dropped; rows the order never saw go last.
+export function holdOrder(sorted, heldIds) {
+    if (!heldIds) return sorted;
+    const byId = new Map(sorted.map((item) => [item.id, item]));
+    const held = heldIds.map((id) => byId.get(id)).filter(Boolean);
+    const heldSet = new Set(heldIds);
+    return [...held, ...sorted.filter((item) => !heldSet.has(item.id))];
+}
+
+// The hold to keep once an inline save resolves. `capturedIds` is the order
+// shown before the save; the epochs count hold releases before and after the
+// await, because a click that blurs an open cell starts its save before the
+// click's own release runs, and that save must not bring the hold back.
+export function heldIdsAfterSave(currentIds, capturedIds, epochAtSave, epochNow) {
+    if (epochAtSave !== epochNow) return currentIds;
+    return currentIds ?? capturedIds;
+}
