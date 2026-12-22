@@ -703,8 +703,9 @@ function App() {
     const [autoEditId, setAutoEditId] = useState(null);
     const [loadingCategories, setLoadingCategories] = useState(true);
     const [loadingItems, setLoadingItems] = useState(true);
-    // A failed load hides the table, whose rows would be another category's. A
-    // failed action leaves it up, along with whatever is being typed in it.
+    // A failed load hides the table, which would otherwise claim the category has
+    // no entries. A failed action leaves it up, along with whatever is being
+    // typed in it.
     const [categoriesError, setCategoriesError] = useState(null);
     const [itemsError, setItemsError] = useState(null);
     const [actionError, setError] = useState(null);
@@ -734,10 +735,13 @@ function App() {
 
     // Counts category changes, so a request can tell on return that the view it
     // was sent from is gone. Errors are cleared here rather than when the new
-    // items load, which would hide a failure arriving in between.
+    // items load, which would hide a failure arriving in between. Rows are
+    // cleared too, because the CSV button stays up while a load is pending or
+    // failed, and would export them under the new category's name.
     const viewEpochRef = useRef(0);
     useLayoutEffect(() => {
         viewEpochRef.current += 1;
+        setItems([]);
         setError(null);
         setItemsError(null);
         setFailedSaves(new Map());
@@ -884,7 +888,6 @@ function App() {
             });
             setCategories((cs) => [...cs, created]);
             setCategory(created.name);
-            setItems([]);
             setRenderedCount(PAGE_SIZE);
             setNotesForced(false);
             setFilters({});
@@ -912,7 +915,6 @@ function App() {
             setCategory(nextCategory);
             // No load follows to end the one that deleting made stale.
             if (!nextCategory) setLoadingItems(false);
-            setItems([]);
             setRenderedCount(PAGE_SIZE);
             setNotesForced(false);
             setFilters({});
