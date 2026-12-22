@@ -275,6 +275,16 @@ body {
     border: 1px solid var(--red-border);
     border-radius: 6px;
     padding: 12px 16px;
+    margin-bottom: 14px;
+    /* Keeps a failure visible when the edited row is far down the page. */
+    position: sticky;
+    top: 8px;
+    z-index: 1;
+}
+
+.error-link {
+    color: inherit;
+    font-weight: 600;
 }
 
 .table-toolbar {
@@ -394,6 +404,14 @@ td.editable {
 td.editable:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: -2px;
+}
+
+td.editable.unsaved {
+    box-shadow: inset 3px 0 0 var(--red);
+}
+
+td.editable.unsaved .cell-input {
+    outline-color: var(--red);
 }
 
 td.editable.batch-locked {
