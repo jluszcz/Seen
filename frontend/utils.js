@@ -205,3 +205,183 @@ export function heldIdsAfterSave(currentIds, capturedIds, epochAtSave, epochNow)
     if (epochAtSave !== epochNow) return currentIds;
     return currentIds ?? capturedIds;
 }
+
+// Whether a response is a sign-in refusal rather than an answer from the app.
+//
+// Access redirects an expired session to its login page, which `redirect:
+// 'manual'` leaves as an opaque redirect with status 0. The Worker answers 403
+// only for a missing or invalid Access token, so here a 403 means the same.
+export function isSignedOut(response) {
+    return response.type === 'opaqueredirect' || [0, 401, 403].includes(response.status);
+}
+
+export function signedOutMessage({ isWrite }) {
+    return isWrite
+        ? 'Signed out, so that change was not saved. Retry it after signing in.'
+        : 'Signed out.';
+}
+
+// A write that got no answer may still have reached the server, so its message
+// must not say either way. A PUT sets absolute values on a known id, so it can
+// be repeated; a create can't, because each attempt generates a new id and a
+// second one could add a second entry.
+export function noAnswerMessage({ timedOut, method }) {
+    const cause = timedOut
+        ? "Timed out: the server didn't answer."
+        : "Couldn't get an answer from the server.";
+    if (method === 'GET') return `${cause} Check your connection, then reload the page.`;
+    const next =
+        method === 'PUT'
+            ? 'It is safe to save it again.'
+            : 'Reload the page to check before trying again.';
+    return `${cause} That change may or may not have been saved. ${next}`;
+}
+
+// The error to show when some of a batch's updates did not succeed.
+export function describeBatchFailure(errors, total) {
+    const unconfirmed = errors.filter((e) => e.unconfirmed).length;
+    const notSent = errors.filter((e) => e.notSent).length;
+    const failed = errors.length - unconfirmed - notSent;
+    const signedOut = errors.some((e) => e.signedOut);
+
+    const counts = [`Updated ${total - errors.length} of ${total}`];
+    if (failed > 0) counts.push(`${failed} failed`);
+    if (unconfirmed > 0) counts.push(`${unconfirmed} got no answer and may have been saved`);
+    if (notSent > 0) counts.push(`${notSent} not sent`);
+
+    let message = `${counts.join('; ')}.`;
+    if (signedOut) message += ' Signed out; apply again after signing in.';
+    else if (unconfirmed > 0) message += ' Applying again is safe.';
+    return { message, signedOut };
+}
+
+// Whether a batch should stop sending: once one request is refused for sign-in
+// or goes unanswered, the rest would most likely end the same way, each group
+// taking a full timeout to do it.
+export function shouldStopBatch(err) {
+    return !!(err.signedOut || err.unconfirmed);
+}
+
+// Promise.allSettled over `items`, with at most `limit` calls of `fn` running.
+// The browser queues requests beyond its own limit while their timeouts already
+// run, so unlimited ones could time out unsent. After a rejection for which
+// `stopWhen` is true, unstarted items reject with `notSent` set.
+export async function settleWithLimit(items, limit, fn, stopWhen = () => false) {
+    const results = new Array(items.length);
+    let next = 0;
+    let stopped = false;
+    const worker = async () => {
+        while (next < items.length) {
+            const i = next++;
+            if (stopped) {
+                const reason = Object.assign(new Error('Not sent'), { notSent: true });
+                results[i] = { status: 'rejected', reason };
+                continue;
+            }
+            try {
+                results[i] = { status: 'fulfilled', value: await fn(items[i]) };
+            } catch (reason) {
+                results[i] = { status: 'rejected', reason };
+                if (stopWhen(reason)) stopped = true;
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return results;
+}
+
+// An error that surfaces after the user has left the category it is about.
+export function errorFrom(label, { message, signedOut }) {
+    return { message: `${label}: ${message}`, signedOut };
+}
+
+// Failed inline saves are a Map from cellKey to
+//   { id, field, name, value, message, signedOut, unconfirmed, open }
+// where `value` is the text that failed to save, `name` the row's description,
+// and `open` says that text is still waiting to be saved or cancelled.
+// `unconfirmed` means the server may hold a value other than the one shown.
+export function cellKey(id, field) {
+    return `${id}:${field}`;
+}
+
+export function recordFailedSave(failedSaves, cell, err) {
+    const key = cellKey(cell.id, cell.field);
+    const next = new Map(failedSaves);
+    // Re-inserted last, which is what makes it the latest.
+    next.delete(key);
+    next.set(key, {
+        ...cell,
+        message: err.message,
+        signedOut: !!err.signedOut,
+        // A refused retry says nothing about whether an earlier, unanswered
+        // save landed. Only a successful one settles that.
+        unconfirmed: !!(err.unconfirmed || failedSaves.get(key)?.unconfirmed),
+        open: true,
+    });
+    return next;
+}
+
+// The user gave up on a cell's text.
+export function discardFailedSave(failedSaves, id, field) {
+    const key = cellKey(id, field);
+    const failure = failedSaves.get(key);
+    if (!failure?.open) return failedSaves;
+    const next = new Map(failedSaves);
+    if (failure.unconfirmed) {
+        next.set(key, {
+            ...failure,
+            message:
+                'An earlier save got no answer, so the stored value may differ from the one shown. Reload the page to check.',
+            signedOut: false,
+            open: false,
+        });
+    } else {
+        next.delete(key);
+    }
+    return next;
+}
+
+// Drop the failures a confirmed write to `fields` of `ids` settles. `keepOpen`
+// spares cells whose text is still waiting to be saved.
+export function settleFailedSaves(failedSaves, ids, fields, { keepOpen = false } = {}) {
+    const next = new Map(failedSaves);
+    for (const id of ids) {
+        for (const field of fields) {
+            const key = cellKey(id, field);
+            if (!(keepOpen && next.get(key)?.open)) next.delete(key);
+        }
+    }
+    return next.size === failedSaves.size ? failedSaves : next;
+}
+
+// The error to show for the most recent failed save, or null.
+export function describeFailedSaves(failedSaves) {
+    const latest = [...failedSaves.values()].at(-1);
+    return latest ? errorFrom(`"${latest.name}"`, latest) : null;
+}
+
+// Why batch editing can't go ahead, or null. A batch could overwrite, or be
+// overwritten by, text still waiting to be saved. The error names its cell so
+// it can be hidden once that cell is settled.
+export function batchBlockedBy(failedSaves, batchMode) {
+    const waiting = [...failedSaves.values()].find((f) => f.open);
+    if (!waiting) return null;
+    const first = batchMode ? 'Leave batch mode, then save' : 'Save';
+    return {
+        message: `${first} or cancel (Escape) the unsaved ${waiting.field} of "${waiting.name}" before batch editing.`,
+        cell: cellKey(waiting.id, waiting.field),
+    };
+}
+
+// Whether closing a cell has to send a save. After an unconfirmed one, even the
+// value shown must be sent, since the server may hold the other.
+export function needsSave(newValue, shownValue, failure) {
+    return newValue !== (shownValue ?? null) || !!failure?.unconfirmed;
+}
+
+// Whether a cell may take the focus back once its save resolves. The user can
+// be typing in another cell by then, and taking focus from it would save
+// half-typed text.
+export function mayRefocus(activeElement, body, cell) {
+    return !activeElement || activeElement === body || !!cell?.contains(activeElement);
+}

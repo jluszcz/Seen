@@ -17,6 +17,21 @@ import {
     isTodayShortcut,
     holdOrder,
     heldIdsAfterSave,
+    isSignedOut,
+    noAnswerMessage,
+    signedOutMessage,
+    describeBatchFailure,
+    shouldStopBatch,
+    settleWithLimit,
+    errorFrom,
+    cellKey,
+    recordFailedSave,
+    discardFailedSave,
+    settleFailedSaves,
+    describeFailedSaves,
+    batchBlockedBy,
+    needsSave,
+    mayRefocus,
 } from '../../frontend/utils.js';
 
 // ---------------------------------------------------------------------------
@@ -576,5 +591,274 @@ describe('heldIdsAfterSave', () => {
 
     it('does not restart a hold released while the save was in flight', () => {
         expect(heldIdsAfterSave(null, ['a', 'b'], 0, 1)).toBe(null);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// isSignedOut
+// ---------------------------------------------------------------------------
+
+describe('isSignedOut', () => {
+    it('recognises an unfollowed redirect, a 401 and a 403', () => {
+        expect(isSignedOut({ type: 'opaqueredirect', status: 0 })).toBe(true);
+        expect(isSignedOut({ type: 'basic', status: 401 })).toBe(true);
+        expect(isSignedOut({ type: 'basic', status: 403 })).toBe(true);
+    });
+
+    it('leaves every other answer alone', () => {
+        for (const status of [200, 201, 400, 404, 409, 500]) {
+            expect(isSignedOut({ type: 'basic', status })).toBe(false);
+        }
+    });
+});
+
+// ---------------------------------------------------------------------------
+// noAnswerMessage / signedOutMessage
+// ---------------------------------------------------------------------------
+
+describe('noAnswerMessage', () => {
+    it('says nothing about saving when a read fails', () => {
+        const message = noAnswerMessage({ timedOut: true, method: 'GET' });
+        expect(message).toMatch(/^Timed out/);
+        expect(message).not.toMatch(/saved/);
+    });
+
+    it('only says "timed out" when it did', () => {
+        expect(noAnswerMessage({ timedOut: false, method: 'GET' })).not.toMatch(/Timed out/);
+    });
+
+    it('never claims a write was or was not saved', () => {
+        for (const timedOut of [true, false]) {
+            for (const method of ['POST', 'PUT', 'DELETE']) {
+                expect(noAnswerMessage({ timedOut, method })).toMatch(/may or may not/);
+            }
+        }
+    });
+
+    it('calls only an update safe to repeat', () => {
+        expect(noAnswerMessage({ timedOut: true, method: 'PUT' })).toMatch(/safe/);
+        expect(noAnswerMessage({ timedOut: true, method: 'POST' })).toMatch(/check before/);
+        expect(noAnswerMessage({ timedOut: true, method: 'DELETE' })).toMatch(/check before/);
+    });
+});
+
+describe('signedOutMessage', () => {
+    it('says a refused write was not saved', () => {
+        expect(signedOutMessage({ isWrite: true })).toMatch(/not saved/);
+        expect(signedOutMessage({ isWrite: false })).not.toMatch(/saved/);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// describeBatchFailure
+// ---------------------------------------------------------------------------
+
+describe('describeBatchFailure', () => {
+    const refused = { message: 'Item not found' };
+    const unanswered = { unconfirmed: true };
+    const signedOut = { signedOut: true };
+
+    it('counts refused updates as failed', () => {
+        expect(describeBatchFailure([refused, refused], 5)).toEqual({
+            message: 'Updated 3 of 5; 2 failed.',
+            signedOut: false,
+        });
+    });
+
+    it('counts unanswered updates apart from failed ones', () => {
+        expect(describeBatchFailure([refused, unanswered], 5).message).toBe(
+            'Updated 3 of 5; 1 failed; 1 got no answer and may have been saved. ' +
+                'Applying again is safe.',
+        );
+    });
+
+    it('does not mention failures when every miss was unanswered', () => {
+        expect(describeBatchFailure([unanswered], 1).message).not.toMatch(/failed/);
+    });
+
+    it('offers sign-in when any update was refused for it', () => {
+        const result = describeBatchFailure([signedOut, refused], 2);
+        expect(result.signedOut).toBe(true);
+        expect(result.message).toBe(
+            'Updated 0 of 2; 2 failed. Signed out; apply again after signing in.',
+        );
+    });
+});
+
+// ---------------------------------------------------------------------------
+// settleWithLimit / shouldStopBatch
+// ---------------------------------------------------------------------------
+
+describe('settleWithLimit', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+
+    it('matches Promise.allSettled, in order', async () => {
+        const boom = new Error('boom');
+        const fn = async (n) => {
+            if (n === 1) await tick();
+            if (n === 2) throw boom;
+            return n * 10;
+        };
+        expect(await settleWithLimit([1, 2, 3], 2, fn)).toEqual(
+            await Promise.allSettled([1, 2, 3].map(fn)),
+        );
+        expect(await settleWithLimit([], 2, fn)).toEqual([]);
+    });
+
+    it('never runs more than the limit, and runs everything', async () => {
+        let running = 0;
+        let peak = 0;
+        const results = await settleWithLimit([...Array(20).keys()], 6, async (n) => {
+            peak = Math.max(peak, ++running);
+            await tick();
+            running--;
+            return n;
+        });
+        expect(peak).toBe(6);
+        expect(results.map((r) => r.value)).toEqual([...Array(20).keys()]);
+    });
+
+    it('sends nothing further after a failure that stops it', async () => {
+        const sent = [];
+        const results = await settleWithLimit(
+            ['a', 'b', 'c'],
+            1,
+            async (id) => {
+                sent.push(id);
+                if (id === 'b') throw { unconfirmed: true };
+            },
+            shouldStopBatch,
+        );
+        expect(sent).toEqual(['a', 'b']);
+        expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
+        expect(results[2].reason.notSent).toBe(true);
+    });
+});
+
+describe('shouldStopBatch', () => {
+    it('stops for sign-in and silence, not for one refused row', () => {
+        expect(shouldStopBatch({ signedOut: true })).toBe(true);
+        expect(shouldStopBatch({ unconfirmed: true })).toBe(true);
+        expect(shouldStopBatch({ status: 404 })).toBe(false);
+    });
+});
+
+describe('describeBatchFailure with unsent updates', () => {
+    it('counts them apart from failed and unanswered ones', () => {
+        expect(describeBatchFailure([{ unconfirmed: true }, { notSent: true }], 4).message).toMatch(
+            /^Updated 2 of 4; 1 got no answer and may have been saved; 1 not sent\./,
+        );
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Failed inline saves
+// ---------------------------------------------------------------------------
+
+describe('failed inline saves', () => {
+    const cell = { id: 'a', field: 'date', name: 'Hamlet', value: '2026-01-02' };
+    const other = { id: 'b', field: 'notes', name: 'Macbeth', value: 'typed' };
+    const refused = { message: 'Refused' };
+    const unanswered = { message: 'Timed out', unconfirmed: true };
+    const none = new Map();
+    const get = (saves, c = cell) => saves.get(cellKey(c.id, c.field));
+
+    it('keeps the typed value and does not mutate the previous map', () => {
+        expect(get(recordFailedSave(none, cell, refused))).toMatchObject({
+            value: '2026-01-02',
+            open: true,
+            unconfirmed: false,
+        });
+        expect(none.size).toBe(0);
+    });
+
+    it('stays unconfirmed when a retry is refused', () => {
+        const saves = recordFailedSave(recordFailedSave(none, cell, unanswered), cell, refused);
+        expect(get(saves)).toMatchObject({ message: 'Refused', unconfirmed: true });
+    });
+
+    it('shows the latest failure, then the earlier one once that is settled', () => {
+        let saves = recordFailedSave(none, cell, unanswered);
+        saves = recordFailedSave(saves, other, refused);
+        expect(describeFailedSaves(saves).message).toBe('"Macbeth": Refused');
+        saves = settleFailedSaves(saves, ['b'], ['notes']);
+        expect(describeFailedSaves(saves).message).toBe('"Hamlet": Timed out');
+        expect(describeFailedSaves(none)).toBe(null);
+    });
+
+    it('leaves other cells alone when one is settled', () => {
+        const saves = recordFailedSave(none, cell, refused);
+        expect(settleFailedSaves(saves, ['b'], ['date'])).toBe(saves);
+        expect(settleFailedSaves(saves, ['a'], ['notes'])).toBe(saves);
+    });
+
+    it('forgets a cancelled edit that was refused', () => {
+        const saves = recordFailedSave(none, cell, refused);
+        expect(discardFailedSave(saves, 'a', 'date').size).toBe(0);
+        expect(discardFailedSave(none, 'a', 'date')).toBe(none);
+    });
+
+    it('keeps saying the value is uncertain after cancelling an unanswered edit', () => {
+        const saves = discardFailedSave(recordFailedSave(none, cell, unanswered), 'a', 'date');
+        expect(get(saves)).toMatchObject({ open: false, unconfirmed: true });
+        expect(describeFailedSaves(saves).message).toMatch(/may differ/);
+        expect(discardFailedSave(saves, 'a', 'date')).toBe(saves);
+    });
+
+    it('blocks batch editing only while text is waiting', () => {
+        const saves = recordFailedSave(none, cell, unanswered);
+        expect(batchBlockedBy(saves, false)).toMatchObject({
+            message: expect.stringContaining('Hamlet'),
+            cell: 'a:date',
+        });
+        expect(batchBlockedBy(saves, true).message).toMatch(/^Leave batch mode/);
+        expect(batchBlockedBy(discardFailedSave(saves, 'a', 'date'), false)).toBe(null);
+        expect(batchBlockedBy(none, false)).toBe(null);
+    });
+
+    it('lets a batch settle an uncertain value but not waiting text', () => {
+        const waiting = recordFailedSave(none, cell, unanswered);
+        const uncertain = discardFailedSave(waiting, 'a', 'date');
+        const settle = (saves) => settleFailedSaves(saves, ['a'], ['date'], { keepOpen: true });
+        expect(settle(waiting).size).toBe(1);
+        expect(settle(uncertain).size).toBe(0);
+    });
+});
+
+describe('needsSave', () => {
+    it('sends only changes when the shown value is confirmed', () => {
+        expect(needsSave('x', 'x', undefined)).toBe(false);
+        expect(needsSave(null, undefined, undefined)).toBe(false);
+        expect(needsSave('y', 'x', undefined)).toBe(true);
+        expect(needsSave('x', 'x', { unconfirmed: false })).toBe(false);
+    });
+
+    it('sends even the shown value after an unconfirmed save', () => {
+        expect(needsSave('x', 'x', { unconfirmed: true })).toBe(true);
+    });
+});
+
+describe('mayRefocus', () => {
+    const body = {};
+    const inside = {};
+    const cell = { contains: (el) => el === inside };
+
+    it('allows it when nothing else has focus', () => {
+        expect(mayRefocus(null, body, cell)).toBe(true);
+        expect(mayRefocus(body, body, cell)).toBe(true);
+        expect(mayRefocus(inside, body, cell)).toBe(true);
+    });
+
+    it('refuses to take focus from another element', () => {
+        expect(mayRefocus({}, body, cell)).toBe(false);
+    });
+});
+
+describe('errorFrom', () => {
+    it('names where the error came from and keeps the sign-in flag', () => {
+        expect(errorFrom('Friends', { message: 'Nope.', signedOut: true })).toEqual({
+            message: 'Friends: Nope.',
+            signedOut: true,
+        });
     });
 });

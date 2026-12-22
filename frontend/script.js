@@ -1,6 +1,7 @@
 import { h, render } from 'preact';
-import { useState, useEffect, useMemo, useRef, useCallback } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'preact/hooks';
 import htm from 'htm';
+import { api } from './api.js';
 import {
     hasNotes,
     sortItems,
@@ -20,22 +21,25 @@ import {
     isTodayShortcut,
     holdOrder,
     heldIdsAfterSave,
+    describeBatchFailure,
+    shouldStopBatch,
+    settleWithLimit,
+    errorFrom,
+    cellKey,
+    recordFailedSave,
+    discardFailedSave,
+    settleFailedSaves,
+    describeFailedSaves,
+    batchBlockedBy,
+    needsSave,
+    mayRefocus,
     PAGE_SIZE,
 } from './utils.js';
 
 const html = htm.bind(h);
 
-async function api(path, options = {}) {
-    const r = await fetch(path, options);
-    if (!r.ok) {
-        let msg = `${options.method || 'GET'} ${path} failed: ${r.status}`;
-        try {
-            msg = (await r.json()).error || msg;
-        } catch {}
-        throw new Error(msg);
-    }
-    return r.json();
-}
+// Matches the connections browsers open per host over HTTP/1.1.
+const BATCH_CONCURRENCY = 6;
 
 function useTheme() {
     const [theme, setTheme] = useState(() =>
@@ -183,6 +187,27 @@ function Tabs({
     `;
 }
 
+// Signing in needs a top-level navigation. While the table is up that opens a
+// new tab, since leaving the page would discard unsaved edits; the session
+// cookie is shared, so the edit can then be retried here.
+function ErrorBanner({ errors, keepPage }) {
+    return html`
+        <div class="error" role="alert">
+            ${errors.map((e, i) => html`<div key=${i}>${e.message}</div>`)}
+            ${
+                errors.some((e) => e.signedOut) &&
+                html`<a
+                    class="error-link"
+                    href="/"
+                    target=${keepPage ? '_blank' : undefined}
+                    rel="noopener"
+                    >Sign in again</a
+                >`
+            }
+        </div>
+    `;
+}
+
 function SortTh({ label, sortKey, sortColumn, sortDir, onToggle }) {
     const active = sortColumn === sortKey;
     const cls = 'sortable' + (active ? (sortDir === 'asc' ? ' sort-asc' : ' sort-desc') : '');
@@ -298,9 +323,14 @@ function EditableCell({
     autoEdit,
     onAutoEditConsumed,
     onSave,
+    onDiscard,
+    failure,
     batchMode,
 }) {
-    const [editing, setEditing] = useState(!!autoEdit);
+    const [opened, setOpened] = useState(!!autoEdit);
+    // Unsaved text reopens its cell when the row is rendered again, e.g. after
+    // being filtered out. Batch mode shows it closed: see onCellClick.
+    const editing = !batchMode && (opened || !!failure?.open);
     const [saving, setSaving] = useState(false);
     const inputRef = useRef(null);
     const tdRef = useRef(null);
@@ -308,13 +338,20 @@ function EditableCell({
     const exitViaKeyboardRef = useRef(false);
     const valueRef = useRef(value);
     valueRef.current = value;
+    const failureRef = useRef(failure);
+    failureRef.current = failure;
 
+    // Keyed on `opened`, not `editing`: a cell reopened for its unsaved text
+    // must not take the focus.
     useEffect(() => {
-        if (editing && inputRef.current) {
+        if (opened && inputRef.current) {
+            // Browsers differ on whether removing a focused input fires the
+            // blur that consumes this flag.
+            cancelledRef.current = false;
             inputRef.current.focus();
             if (typeof inputRef.current.select === 'function') inputRef.current.select();
         }
-    }, [editing]);
+    }, [opened]);
 
     useEffect(() => {
         if (autoEdit) onAutoEditConsumed?.();
@@ -325,34 +362,54 @@ function EditableCell({
     useEffect(() => {
         if (!editing && exitViaKeyboardRef.current) {
             exitViaKeyboardRef.current = false;
-            tdRef.current?.focus();
+            if (mayRefocus(document.activeElement, document.body, tdRef.current)) {
+                tdRef.current?.focus();
+            }
         }
     }, [editing]);
+
+    // A failed save leaves the cell open, but disabling the input took its focus.
+    useEffect(() => {
+        if (editing && !saving && exitViaKeyboardRef.current) {
+            exitViaKeyboardRef.current = false;
+            if (mayRefocus(document.activeElement, document.body, tdRef.current)) {
+                inputRef.current?.focus();
+            }
+        }
+    }, [editing, saving]);
+
+    const close = useCallback(() => {
+        onDiscard(item.id, field);
+        setOpened(false);
+    }, [field, item.id, onDiscard]);
 
     const commit = useCallback(async () => {
         if (cancelledRef.current) {
             cancelledRef.current = false;
-            setEditing(false);
+            close();
             return;
         }
         const raw = (inputRef.current?.value ?? '').trim();
         const newValue = raw || null;
         if (field !== 'notes' && !newValue) {
-            setEditing(false);
+            close();
             return;
         }
-        if (newValue !== (valueRef.current ?? null)) {
+        if (needsSave(newValue, valueRef.current, failureRef.current)) {
             // Disable rather than close: a slow save otherwise leaves an
             // editable-looking input that re-enters commit on every blur.
             setSaving(true);
+            let saved;
             try {
-                await onSave(item.id, field, newValue);
+                saved = await onSave(item.id, field, newValue);
             } finally {
                 setSaving(false);
             }
+            // Stay open so the typed text survives and can be saved again.
+            if (!saved) return;
         }
-        setEditing(false);
-    }, [field, item.id, onSave]);
+        close();
+    }, [field, item.id, onSave, close]);
 
     if (editing) {
         const onKey = (e) => {
@@ -369,19 +426,20 @@ function EditableCell({
             if (e.key === 'Escape') {
                 cancelledRef.current = true;
                 exitViaKeyboardRef.current = true;
-                setEditing(false);
+                close();
             }
         };
         const common = {
             ref: inputRef,
             class: 'cell-input',
-            defaultValue: value || '',
+            defaultValue: (failure?.open ? failure.value : value) || '',
+            'aria-invalid': failure ? 'true' : undefined,
             onBlur: commit,
             onKeyDown: onKey,
             disabled: saving,
         };
         return html`
-            <td class="editable" data-field=${field}>
+            <td ref=${tdRef} class=${'editable' + (failure ? ' unsaved' : '')} data-field=${field}>
                 ${
                     inputType === 'textarea'
                         ? html`<textarea ...${common} rows="2"></textarea>`
@@ -403,13 +461,13 @@ function EditableCell({
     const cls = !value ? 'cell-placeholder' : '';
     // In batch mode the row's click target is the selection checkbox; clicking
     // a cell must not enter inline edit, which would race with batch apply.
-    const onCellClick = batchMode ? undefined : () => setEditing(true);
+    const onCellClick = batchMode ? undefined : () => setOpened(true);
     const onCellKeyDown = batchMode
         ? undefined
         : (e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  setEditing(true);
+                  setOpened(true);
               }
           };
     // role/aria-label make the cell discoverable as activatable by screen
@@ -417,7 +475,8 @@ function EditableCell({
     return html`
         <td
             ref=${tdRef}
-            class=${'editable' + (batchMode ? ' batch-locked' : '')}
+            class=${'editable' + (batchMode ? ' batch-locked' : '') + (failure ? ' unsaved' : '')}
+            title=${failure?.message}
             data-field=${field}
             tabindex=${batchMode ? undefined : 0}
             role=${batchMode ? undefined : 'button'}
@@ -436,6 +495,8 @@ function Row({
     autoEdit,
     onAutoEditConsumed,
     onSave,
+    onDiscard,
+    failedSaves,
     onDelete,
     batchMode,
     selected,
@@ -464,6 +525,8 @@ function Row({
                 autoEdit=${autoEdit}
                 onAutoEditConsumed=${onAutoEditConsumed}
                 onSave=${onSave}
+                onDiscard=${onDiscard}
+                failure=${failedSaves.get(cellKey(item.id, 'description'))}
                 batchMode=${batchMode}
             />
             <${EditableCell}
@@ -472,6 +535,8 @@ function Row({
                 value=${item.date}
                 inputType="date"
                 onSave=${onSave}
+                onDiscard=${onDiscard}
+                failure=${failedSaves.get(cellKey(item.id, 'date'))}
                 batchMode=${batchMode}
             />
             ${
@@ -482,6 +547,8 @@ function Row({
                           value=${item.notes}
                           inputType="textarea"
                           onSave=${onSave}
+                          onDiscard=${onDiscard}
+                          failure=${failedSaves.get(cellKey(item.id, 'notes'))}
                           batchMode=${batchMode}
                       />`
                     : html`<td></td>`
@@ -516,6 +583,8 @@ function ItemsTable({
     onShowNotes,
     onAutoEditConsumed,
     onSave,
+    onDiscard,
+    failedSaves,
     onDelete,
     batchMode,
     selectedIds,
@@ -608,6 +677,8 @@ function ItemsTable({
                                       autoEdit=${autoEditId === item.id}
                                       onAutoEditConsumed=${onAutoEditConsumed}
                                       onSave=${onSave}
+                                      onDiscard=${onDiscard}
+                                      failedSaves=${failedSaves}
                                       onDelete=${onDelete}
                                       batchMode=${batchMode}
                                       selected=${selectedIds.has(item.id)}
@@ -632,7 +703,19 @@ function App() {
     const [autoEditId, setAutoEditId] = useState(null);
     const [loadingCategories, setLoadingCategories] = useState(true);
     const [loadingItems, setLoadingItems] = useState(true);
-    const [error, setError] = useState(null);
+    // A failed load hides the table, whose rows would be another category's. A
+    // failed action leaves it up, along with whatever is being typed in it.
+    const [categoriesError, setCategoriesError] = useState(null);
+    const [itemsError, setItemsError] = useState(null);
+    const [actionError, setError] = useState(null);
+    const [failedSaves, setFailedSaves] = useState(new Map());
+    const actionErrorSettled = actionError?.cell && !failedSaves.get(actionError.cell)?.open;
+    const errors = [
+        categoriesError,
+        itemsError,
+        actionErrorSettled ? null : actionError,
+        describeFailedSaves(failedSaves),
+    ].filter(Boolean);
     const [batchMode, setBatchMode] = useState(false);
     const [selectedIds, setSelectedIds] = useState(new Set());
     const [batchDate, setBatchDate] = useState('');
@@ -649,6 +732,18 @@ function App() {
     const clearAutoEditId = useCallback(() => setAutoEditId(null), []);
     const { theme, toggle: toggleTheme } = useTheme();
 
+    // Counts category changes, so a request can tell on return that the view it
+    // was sent from is gone. Errors are cleared here rather than when the new
+    // items load, which would hide a failure arriving in between.
+    const viewEpochRef = useRef(0);
+    useLayoutEffect(() => {
+        viewEpochRef.current += 1;
+        setError(null);
+        setItemsError(null);
+        setFailedSaves(new Map());
+    }, [category]);
+    const categoryLabel = categories.find((c) => c.name === category)?.label;
+
     const loading = loadingCategories || loadingItems;
     const sentinelRef = useRef(null);
 
@@ -660,7 +755,7 @@ function App() {
                 setCategory(categories[0]?.name ?? null);
                 if (!categories[0]) setLoadingItems(false);
             } catch (err) {
-                setError(err.message);
+                setCategoriesError(err);
                 setLoadingItems(false);
             } finally {
                 setLoadingCategories(false);
@@ -679,9 +774,8 @@ function App() {
                 const { items } = await api(`/api/items?category=${encodeURIComponent(category)}`);
                 if (stale) return;
                 setItems(items);
-                setError(null);
             } catch (err) {
-                if (!stale) setError(err.message);
+                if (!stale) setItemsError(err);
             } finally {
                 if (!stale) setLoadingItems(false);
             }
@@ -736,11 +830,18 @@ function App() {
     }, [displayed.length, renderedCount]);
 
     const enterBatchMode = useCallback(() => {
+        const blocked = batchBlockedBy(failedSaves, false);
+        if (blocked) {
+            setError(blocked);
+            return;
+        }
         setBatchMode(true);
         releaseHold();
-    }, [releaseHold]);
+    }, [failedSaves, releaseHold]);
     const exitBatchMode = useCallback(() => {
         setBatchMode(false);
+        // The refusal to apply tells the user to leave batch mode.
+        setError((e) => (e?.cell ? null : e));
         setSelectedIds(new Set());
         setBatchDate('');
         setBatchNotes('');
@@ -788,7 +889,7 @@ function App() {
             setNotesForced(false);
             setFilters({});
         } catch (err) {
-            setError(err.message);
+            setError(err);
         }
     };
 
@@ -809,17 +910,20 @@ function App() {
             if (!resetItemView) return;
 
             setCategory(nextCategory);
+            // No load follows to end the one that deleting made stale.
+            if (!nextCategory) setLoadingItems(false);
             setItems([]);
             setRenderedCount(PAGE_SIZE);
             setNotesForced(false);
             setFilters({});
         } catch (err) {
-            setError(err.message);
+            setError(err);
         }
     };
 
     const addRow = async () => {
         setError(null);
+        const view = viewEpochRef.current;
         try {
             const today = localIsoDate();
             const { item } = await api('/api/items', {
@@ -832,32 +936,49 @@ function App() {
                     date: today,
                 }),
             });
+            // The list now shown may be another category's.
+            if (viewEpochRef.current !== view) return;
             setItems((cur) => [item, ...cur]);
             releaseHold();
             setRenderedCount(PAGE_SIZE);
             setAutoEditId(item.id);
         } catch (err) {
-            setError(err.message);
+            setError(err);
         }
     };
 
+    // Resolves to whether the save succeeded. A retry leaves the cell's failure
+    // in place until it succeeds: clicking the banner's sign-in link blurs an
+    // open cell, and removing the link mid-click would swallow the click.
     const saveField = async (id, field, value) => {
-        setError(null);
         const epoch = holdEpochRef.current;
+        const view = viewEpochRef.current;
+        const name = items.find((i) => i.id === id)?.description;
         try {
             const { item } = await api(`/api/items/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ [field]: value }),
             });
+            setFailedSaves((f) => settleFailedSaves(f, [id], [field]));
             setItems((cur) => cur.map((i) => (i.id === id ? item : i)));
             // Keep rows where they were before this save, so the edited row
             // doesn't jump away while its other cells are still being edited.
             setHeldIds((h) => heldIdsAfterSave(h, displayedIds, epoch, holdEpochRef.current));
+            return true;
         } catch (err) {
-            setError(err.message);
+            if (viewEpochRef.current === view) {
+                setFailedSaves((f) => recordFailedSave(f, { id, field, name, value }, err));
+            } else {
+                setError(errorFrom(categoryLabel, err));
+            }
+            return false;
         }
     };
+
+    const discardEdit = useCallback((id, field) => {
+        setFailedSaves((f) => discardFailedSave(f, id, field));
+    }, []);
 
     const deleteRow = async (id) => {
         if (!confirm('Delete this entry?')) return;
@@ -868,8 +989,9 @@ function App() {
             // A deleted row left selected makes the next Apply report a
             // spurious failure from its 404.
             setSelectedIds((prev) => deselectId(prev, id));
+            setFailedSaves((f) => settleFailedSaves(f, [id], ['description', 'date', 'notes']));
         } catch (err) {
-            setError(err.message);
+            setError(err);
         }
     };
 
@@ -904,7 +1026,7 @@ function App() {
     const applyBatch = useCallback(async () => {
         if (applyingBatch) return;
         if (batchDate && !/^\d{4}-\d{2}-\d{2}$/.test(batchDate)) {
-            setError('Date must be YYYY-MM-DD');
+            setError({ message: 'Date must be YYYY-MM-DD' });
             return;
         }
         const updates = buildBatchUpdates({
@@ -914,18 +1036,28 @@ function App() {
         });
         if (!Object.keys(updates).length || selectedIds.size === 0) return;
 
+        // A save already in flight when batch mode was entered can fail in it.
+        const blocked = batchBlockedBy(failedSaves, true);
+        if (blocked) {
+            setError(blocked);
+            return;
+        }
+
         const ids = [...selectedIds];
+        const view = viewEpochRef.current;
         setApplyingBatch(true);
         let settled;
         try {
-            settled = await Promise.allSettled(
-                ids.map((id) =>
+            settled = await settleWithLimit(
+                ids,
+                BATCH_CONCURRENCY,
+                (id) =>
                     api(`/api/items/${id}`, {
                         method: 'PUT',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(updates),
                     }).then((r) => r.item),
-                ),
+                shouldStopBatch,
             );
         } finally {
             setApplyingBatch(false);
@@ -933,14 +1065,29 @@ function App() {
 
         const succeeded = [];
         const failedIds = [];
+        const failures = [];
         settled.forEach((r, i) => {
             if (r.status === 'fulfilled') succeeded.push(r.value);
-            else failedIds.push(ids[i]);
+            else {
+                failedIds.push(ids[i]);
+                failures.push(r.reason);
+            }
         });
+
+        // The selection, form and rows now belong to another category.
+        if (viewEpochRef.current !== view) {
+            if (failures.length > 0) {
+                setError(errorFrom(categoryLabel, describeBatchFailure(failures, ids.length)));
+            }
+            return;
+        }
 
         if (succeeded.length > 0) {
             const map = Object.fromEntries(succeeded.map((i) => [i.id, i]));
             setItems((cur) => cur.map((i) => map[i.id] ?? i));
+            setFailedSaves((f) =>
+                settleFailedSaves(f, Object.keys(map), Object.keys(updates), { keepOpen: true }),
+            );
         }
 
         if (failedIds.length === 0) {
@@ -949,9 +1096,18 @@ function App() {
         } else {
             // Keep only the failed IDs selected so the user can retry or inspect.
             setSelectedIds(new Set(failedIds));
-            setError(`Updated ${succeeded.length} of ${ids.length}; ${failedIds.length} failed.`);
+            setError(describeBatchFailure(failures, ids.length));
         }
-    }, [applyingBatch, batchDate, batchNotes, batchClearNotes, selectedIds, exitBatchMode]);
+    }, [
+        applyingBatch,
+        batchDate,
+        batchNotes,
+        batchClearNotes,
+        selectedIds,
+        failedSaves,
+        categoryLabel,
+        exitBatchMode,
+    ]);
 
     // Export the current category's rows as currently filtered and in the order
     // shown (not limited by the infinite-scroll page). Named after the category slug.
@@ -983,11 +1139,14 @@ function App() {
                 onToggleTheme=${toggleTheme}
             />
             <main class="app">
-                ${error && html`<div class="error">${error}</div>`}
+                ${
+                    errors.length > 0 &&
+                    html`<${ErrorBanner} errors=${errors} keepPage=${category && !itemsError} />`
+                }
                 ${loading && html`<div class="loading">Loading...</div>`}
                 ${
                     !loading &&
-                    !error &&
+                    !itemsError &&
                     category &&
                     html`
                         <div id="table-area">
@@ -1005,6 +1164,7 @@ function App() {
                                 <button class="add-btn" onClick=${addRow}>+ Add</button>
                                 <button
                                     class=${'batch-toggle-btn' + (batchMode ? ' active' : '')}
+                                    disabled=${batchMode && applyingBatch}
                                     onClick=${batchMode ? exitBatchMode : enterBatchMode}
                                 >
                                     Batch Edit
@@ -1043,6 +1203,8 @@ function App() {
                                     onShowNotes=${() => setNotesForced(true)}
                                     onAutoEditConsumed=${clearAutoEditId}
                                     onSave=${saveField}
+                                    onDiscard=${discardEdit}
+                                    failedSaves=${failedSaves}
                                     onDelete=${deleteRow}
                                     batchMode=${batchMode}
                                     selectedIds=${selectedIds}

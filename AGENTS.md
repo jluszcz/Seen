@@ -52,6 +52,13 @@ why deleting a category that still has items returns 409. IDs are UUIDs generate
   releasing click) cannot restore the hold.
 - **Selections deliberately survive filtering**, so the batch panel labels how many are hidden.
 - **Escape cancels an inline edit** via a `cancelledRef` flag, so the synthetic `onBlur` that follows is a no-op.
+- **A failed action never unmounts the table; only a failed load does.** Unmounting it discards text being typed and
+  the batch selection kept for a retry. A failed inline save keeps its text in `failedSaves` for the same reason, and
+  batch editing is refused while any is waiting, because the two could overwrite each other.
+- **A request can outlive the category it was sent from.** After an `await`, anything that adds rows or
+  sets selection, batch or failed-save state compares `viewEpochRef` first; updates matched by row id are harmless.
+- **The frontend reads any 403 as signed out** (`isSignedOut`), because the Worker sends one only for a missing or
+  invalid Access token. A 403 with another meaning needs a different status or a change there.
 - **`localStorage` access is always guarded**: it throws outright in some browsers.
 
 ## Configuration Notes
