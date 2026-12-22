@@ -12,7 +12,7 @@ A personal tracker for things you've seen — friends, family, shows, concerts, 
 - Batch edit mode — select rows and set a date or notes on all of them at once
 - CSV export of the current category
 - Light/dark theme toggle that follows the OS preference until you override it
-- Zero-code authentication via Cloudflare Access
+- Authentication via Cloudflare Access
 
 ## Stack
 
@@ -125,7 +125,17 @@ npm run deploy
 
 ## Authentication
 
-Authentication is handled entirely by Cloudflare Access at the edge — no application code required. Configure a self-hosted application in the Cloudflare dashboard and point it at your Worker's domain. Local development bypasses auth automatically.
+Sign-in is handled by Cloudflare Access at the edge. Configure a self-hosted application in the Cloudflare dashboard and point it at your Worker's domain.
+
+The Worker verifies the signed token Access adds to each request, so the API refuses anyone who reaches it on a
+hostname Access doesn't cover. It needs two secrets, and every API request fails until both are set:
+
+```bash
+npx wrangler secret put ACCESS_TEAM_DOMAIN   # https://<team>.cloudflareaccess.com
+npx wrangler secret put ACCESS_AUD           # the application's AUD tag, under Additional settings
+```
+
+`wrangler dev` has no Access in front of it: set `DEV_USER_EMAIL` to any address in `.env` to use the API locally.
 
 ## Cost
 
