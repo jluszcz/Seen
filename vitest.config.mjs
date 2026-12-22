@@ -11,7 +11,11 @@ export default defineConfig({
             wrangler: { configPath: './wrangler.toml' },
             miniflare: {
                 d1Databases: ['DB'],
-                bindings: { TEST_MIGRATIONS: migrations },
+                bindings: {
+                    TEST_MIGRATIONS: migrations,
+                    // Stands in for Access, so only access.test.js deals in tokens.
+                    DEV_USER_EMAIL: 'dev@example.com',
+                },
             },
         }),
     ],

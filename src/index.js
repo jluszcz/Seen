@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import { accessDenial } from './access.js';
 
 const app = new Hono();
 
@@ -55,6 +56,12 @@ app.onError((err, c) => {
         return c.json({ error: 'Invalid JSON body' }, 400);
     }
     throw err;
+});
+
+app.use('/api/*', async (c, next) => {
+    const denial = await accessDenial(c.req.raw, c.env);
+    if (denial) return c.json({ error: denial.error }, denial.status);
+    await next();
 });
 
 app.get('/api/categories', async (c) => {

@@ -5,8 +5,9 @@ This file provides guidance to AI coding agents when working with code in this r
 ## Project Overview
 
 **Seen** is a personal tracker for things you've seen across user-defined categories. It is a Cloudflare Worker
-with a D1 database and a Preact + htm frontend. Authentication is Cloudflare Access, configured in the dashboard:
-there is no auth code, and local development bypasses it.
+with a D1 database and a Preact + htm frontend. Sign-in is Cloudflare Access, configured in the dashboard;
+token verification in `src/access.js` is what protects the API on hostnames Access doesn't cover.
+Locally `DEV_USER_EMAIL` stands in for a token.
 
 ## Build & Checks
 
@@ -57,6 +58,6 @@ why deleting a category that still has items returns 409. IDs are UUIDs generate
 
 - `.env` is a symlink to `~/.config/envrc/seen`, not part of the repo; Wrangler and the Vitest pool load it as
   Worker secrets, which is why `npm test` prints "Using secrets defined in .env". There is deliberately no
-  `.env.example`: nothing reads a secret today.
+  `.env.example`; the README covers the variables.
 - The `database_id` in `wrangler.toml` is committed intentionally. A D1 database ID is a routing identifier, not a
   credential.
