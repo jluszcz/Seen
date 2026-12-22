@@ -132,7 +132,7 @@ hostname Access doesn't cover. It needs two secrets, and every API request fails
 
 ```bash
 npx wrangler secret put ACCESS_TEAM_DOMAIN   # https://<team>.cloudflareaccess.com
-npx wrangler secret put ACCESS_AUD           # the application's AUD tag, from its Overview tab
+npx wrangler secret put ACCESS_AUD           # the application's AUD tag, under Additional settings
 ```
 
 `wrangler dev` has no Access in front of it: set `DEV_USER_EMAIL` to any address in `.env` to use the API locally.
