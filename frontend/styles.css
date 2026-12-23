@@ -533,7 +533,9 @@ tr:hover .delete-btn,
 }
 
 .filter-input::placeholder {
-    color: var(--text-faint);
+    color: var(--text-subtle);
+    /* Firefox fades placeholders by default. */
+    opacity: 1;
 }
 
 .batch-toggle-btn,
@@ -691,7 +693,7 @@ td.batch-check {
 
 .empty-state {
     text-align: center;
-    color: var(--text-faint);
+    color: var(--text-subtle);
     padding: 40px 16px;
 }
 
