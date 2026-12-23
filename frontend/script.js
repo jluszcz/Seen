@@ -23,6 +23,8 @@ import {
     isTodayShortcut,
     holdOrder,
     heldIdsAfterSave,
+    heldIdsAfterAdd,
+    draftSaveError,
     describeBatchFailure,
     shouldStopBatch,
     settleWithLimit,
@@ -365,7 +367,6 @@ function EditableCell({
     value,
     inputType,
     autoEdit,
-    onAutoEditConsumed,
     onSave,
     onDiscard,
     failure,
@@ -396,10 +397,6 @@ function EditableCell({
             if (typeof inputRef.current.select === 'function') inputRef.current.select();
         }
     }, [opened]);
-
-    useEffect(() => {
-        if (autoEdit) onAutoEditConsumed?.();
-    }, [autoEdit, onAutoEditConsumed]);
 
     // When an edit ends via Enter/Escape, return focus to the cell so keyboard
     // users keep their place; mouse blurs leave focus where the user clicked.
@@ -533,11 +530,13 @@ function EditableCell({
     `;
 }
 
+// Pressing Discard must not blur the open cell first, which would save it.
+const keepFocus = (e) => e.preventDefault();
+
 function Row({
     item,
+    isDraft,
     showNotes,
-    autoEdit,
-    onAutoEditConsumed,
     onSave,
     onDiscard,
     failedSaves,
@@ -547,9 +546,10 @@ function Row({
     onToggleSelect,
 }) {
     return html`
-        <tr>
+        <tr class=${isDraft ? 'new-row' : undefined}>
+            ${batchMode && isDraft ? html`<td class="batch-check"></td>` : null}
             ${
-                batchMode
+                batchMode && !isDraft
                     ? html`
                           <td class="batch-check">
                               <input
@@ -567,12 +567,11 @@ function Row({
                 field="description"
                 value=${item.description}
                 inputType="input"
-                autoEdit=${autoEdit}
-                onAutoEditConsumed=${onAutoEditConsumed}
+                autoEdit=${isDraft}
                 onSave=${onSave}
                 onDiscard=${onDiscard}
                 failure=${failedSaves.get(cellKey(item.id, 'description'))}
-                batchMode=${batchMode}
+                batchMode=${batchMode && !isDraft}
             />
             <${EditableCell}
                 item=${item}
@@ -599,14 +598,27 @@ function Row({
                     : html`<td></td>`
             }
             <td>
-                <button
-                    class="delete-btn"
-                    title="Delete"
-                    aria-label=${`Delete ${item.description}`}
-                    onClick=${() => onDelete(item.id)}
-                >
-                    ×
-                </button>
+                ${
+                    isDraft
+                        ? html`<button
+                              class="delete-btn"
+                              title="Discard"
+                              aria-label="Discard new entry"
+                              disabled=${item.saving}
+                              onMouseDown=${keepFocus}
+                              onClick=${() => onDiscard(item.id, 'description')}
+                          >
+                              ×
+                          </button>`
+                        : html`<button
+                              class="delete-btn"
+                              title="Delete"
+                              aria-label=${`Delete ${item.description}`}
+                              onClick=${() => onDelete(item.id)}
+                          >
+                              ×
+                          </button>`
+                }
             </td>
         </tr>
     `;
@@ -617,16 +629,15 @@ const STATIC_COL_COUNT = 4;
 
 function ItemsTable({
     items,
+    draft,
     sortColumn,
     sortDir,
     filters,
     showNotes,
     hasActiveFilter,
-    autoEditId,
     onToggleSort,
     onFilterChange,
     onShowNotes,
-    onAutoEditConsumed,
     onSave,
     onDiscard,
     failedSaves,
@@ -638,6 +649,8 @@ function ItemsTable({
     selectAllState,
 }) {
     const colCount = STATIC_COL_COUNT + (batchMode ? 1 : 0);
+    // One keyed list, so a saved draft's row keeps its focus and open cells.
+    const rows = draft ? [draft, ...items] : items;
     return html`
         <table id="items-table">
             <thead>
@@ -703,7 +716,7 @@ function ItemsTable({
             </thead>
             <tbody>
                 ${
-                    items.length === 0
+                    rows.length === 0
                         ? html` <tr>
                               <td colspan=${colCount} class="empty-state">
                                   ${
@@ -713,14 +726,13 @@ function ItemsTable({
                                   }
                               </td>
                           </tr>`
-                        : items.map(
+                        : rows.map(
                               (item) =>
                                   html`<${Row}
                                       key=${item.id}
                                       item=${item}
+                                      isDraft=${item === draft}
                                       showNotes=${showNotes}
-                                      autoEdit=${autoEditId === item.id}
-                                      onAutoEditConsumed=${onAutoEditConsumed}
                                       onSave=${onSave}
                                       onDiscard=${onDiscard}
                                       failedSaves=${failedSaves}
@@ -745,7 +757,25 @@ function App() {
     const [renderedCount, setRenderedCount] = useState(PAGE_SIZE);
     const [notesForced, setNotesForced] = useState(false);
     const [filters, setFilters] = useState({});
-    const [autoEditId, setAutoEditId] = useState(null);
+    // A new entry not saved yet: { id, description, date, notes, saving }. Kept out
+    // of `items` so filters, sorting, selection and CSV export don't see it. The
+    // ref is the same value for handlers that outlive the render they came from.
+    const [draft, setDraftState] = useState(null);
+    const draftRef = useRef(null);
+    const setDraft = useCallback((next) => {
+        draftRef.current = next;
+        setDraftState(next);
+    }, []);
+    // Resolves to whether the entry was created; null when no create is running.
+    const creatingRef = useRef(null);
+    const discardedIdRef = useRef(null);
+    const addBtnRef = useRef(null);
+    const refocusAddRef = useRef(false);
+    useEffect(() => {
+        if (draft || !refocusAddRef.current) return;
+        refocusAddRef.current = false;
+        addBtnRef.current?.focus();
+    }, [draft]);
     const [loadingCategories, setLoadingCategories] = useState(true);
     const [loadingItems, setLoadingItems] = useState(true);
     // A failed load hides the table, which would otherwise claim the category has
@@ -775,7 +805,6 @@ function App() {
         holdEpochRef.current += 1;
         setHeldIds(null);
     }, []);
-    const clearAutoEditId = useCallback(() => setAutoEditId(null), []);
     const { theme, toggle: toggleTheme } = useTheme();
 
     // Counts category changes, so a request can tell on return that the view it
@@ -790,7 +819,9 @@ function App() {
         setError(null);
         setItemsError(null);
         setFailedSaves(new Map());
-    }, [category]);
+        discardedIdRef.current = draftRef.current?.id ?? null;
+        setDraft(null);
+    }, [category, setDraft]);
     const categoryLabel = categories.find((c) => c.name === category)?.label;
 
     const loading = loadingCategories || loadingItems;
@@ -991,28 +1022,83 @@ function App() {
     };
 
     const addRow = async () => {
-        setError(null);
         const view = viewEpochRef.current;
-        try {
-            const today = localIsoDate();
-            const { item } = await api('/api/items', {
-                method: 'POST',
+        // Clicking + Add with an entry open saves that one first.
+        if (creatingRef.current) await creatingRef.current;
+        if (viewEpochRef.current !== view) return;
+        if (draftRef.current) {
+            document.querySelector('.new-row .cell-input')?.focus();
+            return;
+        }
+        setError(null);
+        releaseHold();
+        setRenderedCount(PAGE_SIZE);
+        setDraft({
+            id: crypto.randomUUID(),
+            description: '',
+            date: localIsoDate(),
+            notes: null,
+            saving: false,
+        });
+    };
+
+    // Resolves to whether the entry was created.
+    const createItem = async (description) => {
+        const { id, date, notes } = draftRef.current;
+        const epoch = holdEpochRef.current;
+        const view = viewEpochRef.current;
+        const send = (path, method, body) =>
+            api(path, {
+                method,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    id: crypto.randomUUID(),
-                    category,
-                    description: 'New entry',
-                    date: today,
-                }),
+                body: JSON.stringify(body),
             });
+        const values = { description, date, notes };
+        setDraft({ ...draftRef.current, saving: true });
+        try {
+            const { item } = await send('/api/items', 'POST', { id, category, ...values }).catch(
+                (err) => {
+                    // An earlier attempt that got no answer did create it.
+                    const unsure = failedSaves.get(cellKey(id, 'description'))?.unconfirmed;
+                    if (err.status !== 409 || !unsure) throw err;
+                    return send(`/api/items/${id}`, 'PUT', values);
+                },
+            );
             // The list now shown may be another category's.
-            if (viewEpochRef.current !== view) return;
+            if (viewEpochRef.current !== view) return true;
+            setDraft(null);
+            setFailedSaves((f) => settleFailedSaves(f, [id], ['description']));
             setItems((cur) => [item, ...cur]);
-            releaseHold();
-            setRenderedCount(PAGE_SIZE);
-            setAutoEditId(item.id);
+            const sortsFirst = sortItems([item, ...displayed], sortColumn, sortDir)[0] === item;
+            setHeldIds((h) =>
+                heldIdsAfterAdd(h, displayedIds, id, sortsFirst, epoch, holdEpochRef.current),
+            );
+            return true;
         } catch (err) {
-            setError(err);
+            if (viewEpochRef.current === view) {
+                setDraft({ ...draftRef.current, saving: false });
+                const cell = { id, field: 'description', name: description, value: description };
+                setFailedSaves((f) => recordFailedSave(f, cell, draftSaveError(err)));
+            } else {
+                setError(errorFrom(`${categoryLabel}, "${description}"`, err));
+            }
+            return false;
+        }
+    };
+
+    const discardDraft = () => {
+        const { id } = draftRef.current;
+        const failure = failedSaves.get(cellKey(id, 'description'));
+        discardedIdRef.current = id;
+        // Escape and Discard remove the focused control. A blur doesn't, since
+        // the user has moved on.
+        refocusAddRef.current = !!document.activeElement?.closest('.new-row');
+        setDraft(null);
+        setFailedSaves((f) => settleFailedSaves(f, [id], ['description']));
+        if (failure?.unconfirmed) {
+            setError({
+                message: `"${failure.value}" may have been added anyway. Reload the page to check.`,
+            });
         }
     };
 
@@ -1020,9 +1106,28 @@ function App() {
     // in place until it succeeds: clicking the banner's sign-in link blurs an
     // open cell, and removing the link mid-click would swallow the click.
     const saveField = async (id, field, value) => {
+        // Removing a discarded entry's input can blur it.
+        if (id === discardedIdRef.current) return true;
         const epoch = holdEpochRef.current;
         const view = viewEpochRef.current;
-        const name = items.find((i) => i.id === id)?.description;
+        let name = items.find((i) => i.id === id)?.description;
+        let shownIds = displayedIds;
+        if (id === draftRef.current?.id) {
+            if (field === 'description') {
+                creatingRef.current = createItem(value);
+                const created = await creatingRef.current;
+                creatingRef.current = null;
+                return created;
+            }
+            name = 'New entry';
+            shownIds = [id, ...displayedIds];
+            // The entry can't be updated until it exists. If it never does, the
+            // value waits in the draft for the next attempt.
+            if (!(await creatingRef.current)) {
+                if (id === draftRef.current?.id) setDraft({ ...draftRef.current, [field]: value });
+                return true;
+            }
+        }
         try {
             const { item } = await api(`/api/items/${id}`, {
                 method: 'PUT',
@@ -1033,7 +1138,7 @@ function App() {
             setItems((cur) => cur.map((i) => (i.id === id ? item : i)));
             // Keep rows where they were before this save, so the edited row
             // doesn't jump away while its other cells are still being edited.
-            setHeldIds((h) => heldIdsAfterSave(h, displayedIds, epoch, holdEpochRef.current));
+            setHeldIds((h) => heldIdsAfterSave(h, shownIds, epoch, holdEpochRef.current));
             return true;
         } catch (err) {
             if (viewEpochRef.current === view) {
@@ -1045,9 +1150,10 @@ function App() {
         }
     };
 
-    const discardEdit = useCallback((id, field) => {
-        setFailedSaves((f) => discardFailedSave(f, id, field));
-    }, []);
+    const discardEdit = (id, field) => {
+        if (id === draftRef.current?.id && field === 'description') discardDraft();
+        else setFailedSaves((f) => discardFailedSave(f, id, field));
+    };
 
     const deleteRow = async (id) => {
         if (!confirm('Delete this entry?')) return;
@@ -1230,7 +1336,9 @@ function App() {
                                         Re-sort
                                     </button>`
                                 }
-                                <button class="add-btn" onClick=${addRow}>+ Add</button>
+                                <button class="add-btn" ref=${addBtnRef} onClick=${addRow}>
+                                    + Add
+                                </button>
                                 <button
                                     class=${'batch-toggle-btn' + (batchMode ? ' active' : '')}
                                     disabled=${batchMode && applyingBatch}
@@ -1261,16 +1369,15 @@ function App() {
                             <div class="table-wrapper">
                                 <${ItemsTable}
                                     items=${visible}
+                                    draft=${draft}
                                     sortColumn=${sortColumn}
                                     sortDir=${sortDir}
                                     filters=${filters}
                                     showNotes=${showNotes}
                                     hasActiveFilter=${hasActiveFilter}
-                                    autoEditId=${autoEditId}
                                     onToggleSort=${toggleSort}
                                     onFilterChange=${onFilterChange}
                                     onShowNotes=${() => setNotesForced(true)}
-                                    onAutoEditConsumed=${clearAutoEditId}
                                     onSave=${saveField}
                                     onDiscard=${discardEdit}
                                     failedSaves=${failedSaves}

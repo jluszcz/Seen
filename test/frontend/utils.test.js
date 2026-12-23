@@ -19,6 +19,8 @@ import {
     isTodayShortcut,
     holdOrder,
     heldIdsAfterSave,
+    heldIdsAfterAdd,
+    draftSaveError,
     isSignedOut,
     noAnswerMessage,
     signedOutMessage,
@@ -627,6 +629,47 @@ describe('heldIdsAfterSave', () => {
 
     it('does not restart a hold released while the save was in flight', () => {
         expect(heldIdsAfterSave(null, ['a', 'b'], 0, 1)).toBe(null);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// heldIdsAfterAdd / draftSaveError
+// ---------------------------------------------------------------------------
+
+describe('heldIdsAfterAdd', () => {
+    it('needs no hold when the new entry sorts first anyway', () => {
+        expect(heldIdsAfterAdd(null, ['a', 'b'], 'new', true, 1, 1)).toBe(null);
+    });
+
+    it('holds the new entry at the top when it would sort elsewhere', () => {
+        expect(heldIdsAfterAdd(null, ['a', 'b'], 'new', false, 1, 1)).toEqual(['new', 'a', 'b']);
+    });
+
+    it('goes on top of an order that is already held', () => {
+        expect(heldIdsAfterAdd(['b', 'a'], ['a', 'b'], 'new', true, 1, 1)).toEqual([
+            'new',
+            'b',
+            'a',
+        ]);
+    });
+
+    it('does not bring back a hold released during the save', () => {
+        expect(heldIdsAfterAdd(null, ['a', 'b'], 'new', false, 1, 2)).toBe(null);
+    });
+});
+
+describe('draftSaveError', () => {
+    it('passes through a refusal', () => {
+        const err = new Error('description is required');
+        expect(draftSaveError(err)).toBe(err);
+    });
+
+    it('says an unanswered create is safe to send again', () => {
+        const err = Object.assign(new Error('x'), { unconfirmed: true, timeout: true });
+        const shown = draftSaveError(err);
+        expect(shown.unconfirmed).toBe(true);
+        expect(shown.message).toContain('Timed out');
+        expect(shown.message).toContain('safe to save it again');
     });
 });
 

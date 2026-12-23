@@ -223,6 +223,14 @@ export function heldIdsAfterSave(currentIds, capturedIds, epochAtSave, epochNow)
     return currentIds ?? capturedIds;
 }
 
+// The hold to keep once a new entry is saved, so it stays at the top where it
+// was typed. None is needed if it sorts there anyway. The epochs work as in
+// `heldIdsAfterSave`.
+export function heldIdsAfterAdd(currentIds, capturedIds, id, sortsFirst, epochAtSave, epochNow) {
+    if (epochAtSave !== epochNow || (!currentIds && sortsFirst)) return currentIds;
+    return [id, ...(currentIds ?? capturedIds)];
+}
+
 // Whether a response is a sign-in refusal rather than an answer from the app.
 //
 // Access redirects an expired session to its login page, which `redirect:
@@ -240,8 +248,8 @@ export function signedOutMessage({ isWrite }) {
 
 // A write that got no answer may still have reached the server, so its message
 // must not say either way. A PUT sets absolute values on a known id, so it can
-// be repeated; a create can't, because each attempt generates a new id and a
-// second one could add a second entry.
+// be repeated; a create can't in general, because each attempt generates a new id
+// and a second one could add a second entry. See `draftSaveError` for the exception.
 export function noAnswerMessage({ timedOut, method }) {
     const cause = timedOut
         ? "Timed out: the server didn't answer."
@@ -252,6 +260,14 @@ export function noAnswerMessage({ timedOut, method }) {
             ? 'It is safe to save it again.'
             : 'Reload the page to check before trying again.';
     return `${cause} That change may or may not have been saved. ${next}`;
+}
+
+// The error to show in an unsaved new entry that is still open. Its id was
+// chosen when it was opened, so unlike other creates it can be sent again.
+export function draftSaveError(err) {
+    if (!err.unconfirmed) return err;
+    const message = noAnswerMessage({ timedOut: err.timeout, method: 'PUT' });
+    return { message, signedOut: err.signedOut, unconfirmed: true };
 }
 
 // The error to show when some of a batch's updates did not succeed.
