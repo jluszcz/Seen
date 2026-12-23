@@ -157,11 +157,21 @@ body {
     gap: 4px;
 }
 
+/* Scrolls on its own so the action buttons beside it stay in view. */
+.tab-list {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    margin-bottom: -1px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
 .tab-wrap {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
     transition: border-color 0.15s;
 }
 
@@ -176,8 +186,15 @@ body {
     font-size: 0.9rem;
     font-weight: 500;
     color: var(--text-subtle);
+    white-space: nowrap;
     cursor: pointer;
     transition: color 0.15s;
+}
+
+/* The scrolling list would clip an outline drawn outside the button. */
+.tab:focus-visible,
+.tab-delete:focus-visible {
+    outline-offset: -2px;
 }
 
 .tab-wrap.active .tab,
@@ -678,19 +695,95 @@ td.batch-check {
     padding: 40px 16px;
 }
 
+/* Without hover nothing would reveal the delete buttons, though a tap on their
+   blank spot would still work. */
+@media (hover: none) {
+    .tab-delete {
+        min-width: 36px;
+        min-height: 44px;
+    }
+    .tab-delete,
+    .tab-wrap:hover .tab-delete {
+        opacity: 1;
+    }
+    .delete-btn {
+        min-width: 40px;
+        min-height: 44px;
+        color: var(--text-muted);
+        opacity: 1;
+    }
+    td:has(> .delete-btn) {
+        padding: 0;
+    }
+}
+
+/* iOS Safari zooms the page when a control with text under 16px takes focus. */
+@media (max-width: 640px), (hover: none) {
+    .filter-input,
+    .batch-input,
+    td input.cell-input,
+    td textarea.cell-input {
+        font-size: 1rem;
+    }
+}
+
 @media (max-width: 640px) {
     .tabs {
-        padding: 0 16px;
-        overflow-x: auto;
+        padding: 0 8px;
     }
     .tab {
-        padding: 10px 4px 10px 14px;
-        white-space: nowrap;
+        padding: 10px 4px 10px 12px;
     }
     .tab-delete {
         padding: 10px 10px 10px 2px;
     }
+    .tab-add-btn,
+    .theme-btn,
+    .download-btn {
+        flex-shrink: 0;
+        justify-content: center;
+        min-width: 44px;
+        min-height: 44px;
+    }
     .app {
-        padding: 20px 16px;
+        padding: 20px 12px;
+    }
+    td,
+    th,
+    .th-sort-btn {
+        padding: 11px 8px;
+    }
+    .filter-row th {
+        padding: 5px 4px 8px;
+    }
+    /* Compact headings and dates leave the width to descriptions and notes. */
+    table {
+        font-size: 0.85rem;
+    }
+    th {
+        font-size: 0.7rem;
+        letter-spacing: 0;
+    }
+    th.sortable:not(.sort-asc, .sort-desc) .sort-indicator {
+        display: none;
+    }
+    td[data-field='date'] {
+        white-space: nowrap;
+    }
+    td[data-field='description'],
+    td[data-field='notes'] {
+        overflow-wrap: anywhere;
+    }
+    td[data-field='notes'] {
+        min-width: 7rem;
+    }
+    td.batch-check,
+    th.batch-check {
+        width: 28px;
+        padding: 11px 4px;
+    }
+    td input[type='text'].cell-input,
+    td textarea.cell-input {
+        min-width: 9rem;
     }
 }
