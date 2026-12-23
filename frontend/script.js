@@ -144,32 +144,41 @@ function Tabs({
     onToggleTheme,
 }) {
     const title = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+    const listRef = useRef(null);
+    // The current tab can start outside the part of the list that fits.
+    useEffect(() => {
+        listRef.current
+            ?.querySelector('.active')
+            ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }, [current]);
     return html`
         <nav class="tabs">
-            ${categories.map(
-                (cat) => html`
-                    <div
-                        key=${cat.id}
-                        class=${'tab-wrap' + (cat.name === current ? ' active' : '')}
-                    >
-                        <button
-                            class="tab"
-                            aria-current=${cat.name === current ? 'true' : undefined}
-                            onClick=${() => onSwitch(cat.name)}
+            <div class="tab-list" ref=${listRef}>
+                ${categories.map(
+                    (cat) => html`
+                        <div
+                            key=${cat.id}
+                            class=${'tab-wrap' + (cat.name === current ? ' active' : '')}
                         >
-                            ${cat.label}
-                        </button>
-                        <button
-                            class="tab-delete"
-                            title="Delete category"
-                            aria-label=${`Delete category ${cat.label}`}
-                            onClick=${() => onDelete(cat)}
-                        >
-                            ×
-                        </button>
-                    </div>
-                `,
-            )}
+                            <button
+                                class="tab"
+                                aria-current=${cat.name === current ? 'true' : undefined}
+                                onClick=${() => onSwitch(cat.name)}
+                            >
+                                ${cat.label}
+                            </button>
+                            <button
+                                class="tab-delete"
+                                title="Delete category"
+                                aria-label=${`Delete category ${cat.label}`}
+                                onClick=${() => onDelete(cat)}
+                            >
+                                ×
+                            </button>
+                        </div>
+                    `,
+                )}
+            </div>
             <button class="tab-add-btn" title="Add category" onClick=${onAdd}>+</button>
             <button
                 class="download-btn"
