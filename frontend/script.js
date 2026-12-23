@@ -30,6 +30,7 @@ import {
     settleWithLimit,
     errorFrom,
     editorLabel,
+    editButtonLabel,
     cellKey,
     recordFailedSave,
     discardFailedSave,
@@ -257,14 +258,14 @@ function SortTh({ label, sortKey, sortColumn, sortDir, onToggle }) {
     return html`
         <th class=${cls} aria-sort=${ariaSort}>
             <button class="th-sort-btn" onClick=${() => onToggle(sortKey)}>
-                ${label}<span class="sort-indicator">${indicator}</span>
+                ${label}<span class="sort-indicator" aria-hidden="true">${indicator}</span>
             </button>
         </th>
     `;
 }
 
 function FilterTh({ filterKey, filters, onChange }) {
-    if (!filterKey) return html`<th></th>`;
+    if (!filterKey) return html`<td></td>`;
     return html`
         <th>
             <input
@@ -380,6 +381,7 @@ function EditableCell({
     const [saving, setSaving] = useState(false);
     const inputRef = useRef(null);
     const tdRef = useRef(null);
+    const buttonRef = useRef(null);
     const cancelledRef = useRef(false);
     const exitViaKeyboardRef = useRef(false);
     const valueRef = useRef(value);
@@ -405,7 +407,7 @@ function EditableCell({
         if (!editing && exitViaKeyboardRef.current) {
             exitViaKeyboardRef.current = false;
             if (mayRefocus(document.activeElement, document.body, tdRef.current)) {
-                tdRef.current?.focus();
+                buttonRef.current?.focus();
             }
         }
     }, [editing]);
@@ -495,39 +497,34 @@ function EditableCell({
         `;
     }
 
-    const display =
-        field === 'date'
-            ? value
-                ? formatDate(value)
-                : ''
-            : value || (field === 'notes' ? '—' : '');
-    const cls = !value ? 'cell-placeholder' : '';
+    const shown = field === 'date' ? formatDate(value) : value;
+    const content = html`
+        <span class=${value ? '' : 'cell-placeholder'}>
+            ${shown || (field === 'notes' ? '—' : '')}
+        </span>
+    `;
     // In batch mode the row's click target is the selection checkbox; clicking
     // a cell must not enter inline edit, which would race with batch apply.
-    const onCellClick = batchMode ? undefined : () => setOpened(true);
-    const onCellKeyDown = batchMode
-        ? undefined
-        : (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setOpened(true);
-              }
-          };
-    // role/aria-label make the cell discoverable as activatable by screen
-    // readers; the label repeats the value because aria-label replaces content.
     return html`
         <td
             ref=${tdRef}
             class=${'editable' + (batchMode ? ' batch-locked' : '') + (failure ? ' unsaved' : '')}
-            title=${failure?.message}
+            title=${batchMode ? failure?.message : undefined}
             data-field=${field}
-            tabindex=${batchMode ? undefined : 0}
-            role=${batchMode ? undefined : 'button'}
-            aria-label=${batchMode ? undefined : `Edit ${field}${display ? `: ${display}` : ''}`}
-            onClick=${onCellClick}
-            onKeyDown=${onCellKeyDown}
         >
-            <span class=${cls}>${display}</span>
+            ${
+                batchMode
+                    ? content
+                    : html`<button
+                          ref=${buttonRef}
+                          class="cell-btn"
+                          title=${failure?.message}
+                          aria-label=${editButtonLabel(field, item.description, shown)}
+                          onClick=${() => setOpened(true)}
+                      >
+                          ${content}
+                      </button>`
+            }
         </td>
     `;
 }
@@ -701,7 +698,7 @@ function ItemsTable({
                     <th><span class="visually-hidden">Actions</span></th>
                 </tr>
                 <tr class="filter-row">
-                    ${batchMode ? html`<th class="batch-check"></th>` : null}
+                    ${batchMode ? html`<td class="batch-check"></td>` : null}
                     <${FilterTh}
                         filterKey="description"
                         filters=${filters}
@@ -713,7 +710,7 @@ function ItemsTable({
                         filters=${filters}
                         onChange=${onFilterChange}
                     />
-                    <th></th>
+                    <td></td>
                 </tr>
             </thead>
             <tbody>
