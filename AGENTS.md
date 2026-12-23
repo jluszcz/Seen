@@ -46,6 +46,8 @@ why deleting a category that still has items returns 409. IDs are UUIDs generate
 - **Deleting a category only clears the item view when it is the current one** (`categoryDeletionEffects`). The
   fetch effect keys off `category`, so clearing items without changing the category blanks a table whose rows are
   still there.
+- **Every path that changes the category writes it to the URL too**, through `writeCategoryUrl`, or reload and
+  back/forward return to the wrong one.
 - **Row order is held after an inline save** so an edited row doesn't jump away mid-edit. Editing another row
   deliberately does not release the hold, since that re-sort would shift rows under the pointer. Every release goes
   through `releaseHold`, which bumps an epoch so a save already in flight (blur fires on the mousedown of the

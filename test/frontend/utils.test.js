@@ -9,6 +9,8 @@ import {
     buildBatchUpdates,
     toCsv,
     categoryDeletionEffects,
+    categoryFromSearch,
+    searchForCategory,
     describeSelection,
     deselectId,
     readStoredTheme,
@@ -386,6 +388,40 @@ describe('categoryDeletionEffects', () => {
             resetItemView: false,
             nextCategory: 'films',
         });
+    });
+});
+
+// ---------------------------------------------------------------------------
+// categoryFromSearch / searchForCategory
+// ---------------------------------------------------------------------------
+
+describe('categoryFromSearch', () => {
+    const categories = [{ name: 'friends' }, { name: 'standup' }];
+
+    it('returns the category the query names', () => {
+        expect(categoryFromSearch('?category=standup', categories)).toBe('standup');
+    });
+
+    it('falls back to the first when the category is unknown or absent', () => {
+        expect(categoryFromSearch('?category=deleted', categories)).toBe('friends');
+        expect(categoryFromSearch('?category=', categories)).toBe('friends');
+        expect(categoryFromSearch('', categories)).toBe('friends');
+    });
+
+    it('returns null when there are no categories', () => {
+        expect(categoryFromSearch('?category=standup', [])).toBe(null);
+    });
+});
+
+describe('searchForCategory', () => {
+    it('sets or replaces the category and keeps other parameters', () => {
+        expect(searchForCategory('', 'standup')).toBe('?category=standup');
+        expect(searchForCategory('?a=1&category=friends', 'standup')).toBe('?a=1&category=standup');
+    });
+
+    it('drops the parameter when there is no category', () => {
+        expect(searchForCategory('?category=friends', null)).toBe('');
+        expect(searchForCategory('?a=1&category=friends', null)).toBe('?a=1');
     });
 });
 

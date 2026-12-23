@@ -12,6 +12,8 @@ import {
     buildBatchUpdates,
     toCsv,
     categoryDeletionEffects,
+    categoryFromSearch,
+    searchForCategory,
     describeSelection,
     deselectId,
     readStoredTheme,
@@ -40,6 +42,26 @@ const html = htm.bind(h);
 
 // Matches the connections browsers open per host over HTTP/1.1.
 const BATCH_CONCURRENCY = 6;
+
+// Records the shown category in the page URL. A query string, unlike a path,
+// needs no route in the Worker and, unlike a hash, survives signing in.
+function writeCategoryUrl(category, { replace = false } = {}) {
+    const { pathname, search } = window.location;
+    const url = pathname + searchForCategory(search, category);
+    if (replace) window.history.replaceState(null, '', url);
+    else window.history.pushState(null, '', url);
+}
+
+// The category the page URL asks for. A URL naming one that doesn't exist is
+// corrected; one naming none stays as it is.
+function readCategoryUrl(categories) {
+    const { search } = window.location;
+    const category = categoryFromSearch(search, categories);
+    if (new URLSearchParams(search).has('category')) {
+        writeCategoryUrl(category, { replace: true });
+    }
+    return category;
+}
 
 function useTheme() {
     const [theme, setTheme] = useState(() =>
@@ -207,7 +229,7 @@ function ErrorBanner({ errors, keepPage }) {
                 errors.some((e) => e.signedOut) &&
                 html`<a
                     class="error-link"
-                    href="/"
+                    href=${window.location.pathname + window.location.search}
                     target=${keepPage ? '_blank' : undefined}
                     rel="noopener"
                     >Sign in again</a
@@ -765,7 +787,7 @@ function App() {
             try {
                 const { categories } = await api('/api/categories');
                 setCategories(categories);
-                setCategory(categories[0]?.name ?? null);
+                setCategory(readCategoryUrl(categories));
                 if (!categories[0]) setLoadingItems(false);
             } catch (err) {
                 setCategoriesError(err);
@@ -875,8 +897,7 @@ function App() {
         releaseHold();
     }, [category, sortColumn, sortDir, filters, releaseHold]);
 
-    const switchCategory = (name) => {
-        if (name === category) return;
+    const showCategory = (name) => {
         setCategory(name);
         setSortColumn('date');
         setSortDir('desc');
@@ -884,6 +905,27 @@ function App() {
         setNotesForced(false);
         setFilters({});
     };
+
+    const switchCategory = (name) => {
+        if (name === category) return;
+        writeCategoryUrl(name);
+        showCategory(name);
+    };
+
+    // Back and forward. A layout effect, so that a second press right after the
+    // first compares with the category the first one chose.
+    useLayoutEffect(() => {
+        const onPopState = () => {
+            if (categories.length === 0) return;
+            const name = readCategoryUrl(categories);
+            if (name === category) return;
+            // Saves an open cell, as clicking a tab would.
+            document.activeElement?.blur();
+            showCategory(name);
+        };
+        window.addEventListener('popstate', onPopState);
+        return () => window.removeEventListener('popstate', onPopState);
+    }, [categories, category]);
 
     const addCategory = async () => {
         setError(null);
@@ -896,6 +938,7 @@ function App() {
                 body: JSON.stringify({ id: crypto.randomUUID(), label: label.trim() }),
             });
             setCategories((cs) => [...cs, created]);
+            writeCategoryUrl(created.name);
             setCategory(created.name);
             setRenderedCount(PAGE_SIZE);
             setNotesForced(false);
@@ -921,6 +964,7 @@ function App() {
             );
             if (!resetItemView) return;
 
+            writeCategoryUrl(nextCategory, { replace: true });
             setCategory(nextCategory);
             // No load follows to end the one that deleting made stale.
             if (!nextCategory) setLoadingItems(false);
