@@ -201,7 +201,14 @@ function Tabs({
                     `,
                 )}
             </div>
-            <button class="tab-add-btn" title="Add category" onClick=${onAdd}>+</button>
+            <button
+                class="tab-add-btn"
+                title="Add category"
+                aria-label="Add category"
+                onClick=${onAdd}
+            >
+                +
+            </button>
             <button
                 class="download-btn"
                 title="Download this category as CSV"
@@ -211,7 +218,7 @@ function Tabs({
             >
                 <${DownloadIcon} />
             </button>
-            <button class="theme-btn" title=${title} onClick=${onToggleTheme}>
+            <button class="theme-btn" title=${title} aria-label=${title} onClick=${onToggleTheme}>
                 ${theme === 'dark' ? html`<${SunIcon} />` : html`<${MoonIcon} />`}
             </button>
         </nav>
@@ -261,6 +268,7 @@ function FilterTh({ filterKey, filters, onChange }) {
                 type="text"
                 class="filter-input"
                 placeholder="Filter…"
+                aria-label=${`Filter by ${filterKey}`}
                 value=${filters[filterKey] || ''}
                 onInput=${(e) => onChange(filterKey, e.target.value)}
             />
@@ -275,7 +283,12 @@ function SelectAllCheckbox({ state, onChange }) {
         ref.current.checked = state === 'all';
         ref.current.indeterminate = state === 'some';
     }, [state]);
-    return html`<input type="checkbox" ref=${ref} onChange=${onChange} />`;
+    return html`<input
+        type="checkbox"
+        aria-label="Select all entries"
+        ref=${ref}
+        onChange=${onChange}
+    />`;
 }
 
 function BatchPanel({
@@ -541,6 +554,7 @@ function Row({
                           <td class="batch-check">
                               <input
                                   type="checkbox"
+                                  aria-label=${`Select ${item.description}`}
                                   checked=${selected}
                                   onChange=${() => onToggleSelect(item.id)}
                               />
