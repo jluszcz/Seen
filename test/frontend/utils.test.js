@@ -28,6 +28,7 @@ import {
     shouldStopBatch,
     settleWithLimit,
     errorFrom,
+    editorLabel,
     cellKey,
     recordFailedSave,
     discardFailedSave,
@@ -939,5 +940,15 @@ describe('errorFrom', () => {
             message: 'Friends: Nope.',
             signedOut: true,
         });
+    });
+});
+
+describe('editorLabel', () => {
+    it('names the field and the entry', () => {
+        expect(editorLabel('date', 'Alice')).toBe('Edit date of Alice');
+    });
+
+    it('names an entry that has no description yet', () => {
+        expect(editorLabel('description', '')).toBe('Edit description of new entry');
     });
 });
