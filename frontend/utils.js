@@ -112,6 +112,23 @@ export function categoryDeletionEffects(deletedName, currentCategory, remainingC
     };
 }
 
+// The category a page URL's query string asks for. One that doesn't exist, or
+// no longer does, falls back to the first.
+export function categoryFromSearch(search, categories) {
+    const asked = new URLSearchParams(search).get('category');
+    const found = categories.find((c) => c.name === asked) ?? categories[0];
+    return found?.name ?? null;
+}
+
+// The query string that brings `category` back on reload; other parameters stay.
+export function searchForCategory(search, category) {
+    const params = new URLSearchParams(search);
+    if (category) params.set('category', category);
+    else params.delete('category');
+    const query = params.toString();
+    return query ? `?${query}` : '';
+}
+
 // Label for the batch-mode selection count.
 //
 // Apply acts on the whole selection, including rows the active filter has
