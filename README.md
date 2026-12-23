@@ -5,7 +5,7 @@ A personal tracker for things you've seen — friends, family, shows, concerts, 
 ## Features
 
 - Track items across user-defined categories
-- Inline cell editing — click to edit, Enter/blur to save, Escape to cancel
+- Inline cell editing — click to edit, Enter/blur to save, Escape to cancel; a new entry isn't saved until it has a description
 - Notes column auto-hides when all values in a category are empty
 - Sortable columns and per-column filters; infinite scroll loads 25 rows at a time
 - Categories are fully dynamic — add or remove them from the UI

@@ -55,6 +55,9 @@ why deleting a category that still has items returns 409. IDs are UUIDs generate
 - **A failed action never unmounts the table; only a failed load does.** Unmounting it discards text being typed and
   the batch selection kept for a retry. A failed inline save keeps its text in `failedSaves` for the same reason, and
   batch editing is refused while any is waiting, because the two could overwrite each other.
+- **A new entry is a `draft`, not an item, until its description is saved.** Anything that treats rows as stored (filters,
+  sorting, selection, CSV) must keep using `items`. The draft's id is fixed when it opens, which is what makes a
+  create that got no answer safe to retry, and its row keeps that key so focus and open cells survive the save.
 - **A request can outlive the category it was sent from.** After an `await`, anything that adds rows or
   sets selection, batch or failed-save state compares `viewEpochRef` first; updates matched by row id are harmless.
 - **The frontend reads any 403 as signed out** (`isSignedOut`), because the Worker sends one only for a missing or
