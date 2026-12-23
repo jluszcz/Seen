@@ -33,7 +33,7 @@
     },
     "dependencies": {
         "@hono/zod-validator": "^0.9.1",
-        "hono": "^4.13.23",
+        "hono": "^4.13.28",
         "htm": "^3.1.1",
         "jose": "^6.3.1",
         "preact": "^11.2.0",
