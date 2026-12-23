@@ -328,6 +328,12 @@ export function errorFrom(label, { message, signedOut }) {
     return { message: `${label}: ${message}`, signedOut };
 }
 
+// The accessible name of an open inline editor. A new entry has no description
+// to be named by until it is saved.
+export function editorLabel(field, description) {
+    return `Edit ${field} of ${description || 'new entry'}`;
+}
+
 // Failed inline saves are a Map from cellKey to
 //   { id, field, name, value, message, signedOut, unconfirmed, open }
 // where `value` is the text that failed to save, `name` the row's description,

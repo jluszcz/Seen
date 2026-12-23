@@ -29,6 +29,7 @@ import {
     shouldStopBatch,
     settleWithLimit,
     errorFrom,
+    editorLabel,
     cellKey,
     recordFailedSave,
     discardFailedSave,
@@ -474,6 +475,7 @@ function EditableCell({
             ref: inputRef,
             class: 'cell-input',
             defaultValue: (failure?.open ? failure.value : value) || '',
+            'aria-label': editorLabel(field, item.description),
             'aria-invalid': failure ? 'true' : undefined,
             onBlur: commit,
             onKeyDown: onKey,
@@ -696,7 +698,7 @@ function ItemsTable({
                                   </button>
                               </th>`
                     }
-                    <th></th>
+                    <th><span class="visually-hidden">Actions</span></th>
                 </tr>
                 <tr class="filter-row">
                     ${batchMode ? html`<th class="batch-check"></th>` : null}
@@ -1314,6 +1316,7 @@ function App() {
                 onToggleTheme=${toggleTheme}
             />
             <main class="app">
+                <h1 class="visually-hidden">Seen</h1>
                 ${
                     errors.length > 0 &&
                     html`<${ErrorBanner} errors=${errors} keepPage=${category && !itemsError} />`
