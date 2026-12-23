@@ -27,7 +27,6 @@
     --text: #1a1a1a;
     --text-subtle: #666;
     --text-muted: #888;
-    --text-faint: #bbb;
     --text-disabled: #999;
     --border: #e8e8e8;
     --border-subtle: #f0f0f0;
@@ -57,7 +56,6 @@
         --text: #e8e8e8;
         --text-subtle: #999;
         --text-muted: #7a7a7a;
-        --text-faint: #5a5a5a;
         --text-disabled: #5a5a5a;
         --border: #333;
         --border-subtle: #2a2a2a;
@@ -87,7 +85,6 @@ html[data-theme='light'] {
     --text: #1a1a1a;
     --text-subtle: #666;
     --text-muted: #888;
-    --text-faint: #bbb;
     --text-disabled: #999;
     --border: #e8e8e8;
     --border-subtle: #f0f0f0;
@@ -116,7 +113,6 @@ html[data-theme='dark'] {
     --text: #e8e8e8;
     --text-subtle: #999;
     --text-muted: #7a7a7a;
-    --text-faint: #5a5a5a;
     --text-disabled: #5a5a5a;
     --border: #333;
     --border-subtle: #2a2a2a;
@@ -240,7 +236,7 @@ body {
     background: 0 0;
     font-size: 1rem;
     font-weight: 400;
-    color: var(--text-faint);
+    color: var(--text-subtle);
     cursor: pointer;
     margin-bottom: -1px;
     transition: color 0.15s;
@@ -431,7 +427,29 @@ td.editable {
     position: relative;
 }
 
-td.editable:focus-visible {
+.cell-btn {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: 0 0;
+    font: inherit;
+    color: inherit;
+    text-align: inherit;
+    cursor: inherit;
+}
+
+/* Stretches the button over its whole cell, so a click anywhere opens it. */
+.cell-btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+}
+
+.cell-btn:focus-visible {
+    outline: 0;
+}
+
+.cell-btn:focus-visible::after {
     outline: 2px solid var(--blue);
     outline-offset: -2px;
 }
@@ -472,7 +490,7 @@ td input[type='date'].cell-input {
 }
 
 .cell-placeholder {
-    color: var(--text-faint);
+    color: var(--text-subtle);
     font-style: italic;
 }
 
@@ -485,7 +503,7 @@ td input[type='date'].cell-input {
 
 .delete-btn {
     border: 0;
-    color: var(--text-faint);
+    color: var(--text-subtle);
     font-size: 1rem;
     padding: 2px 6px;
     line-height: 1;
@@ -520,9 +538,16 @@ tr:hover .delete-btn,
     color: var(--text);
 }
 
-.filter-row th {
+.filter-row th,
+.filter-row td {
     padding: 5px 16px 8px;
+}
+
+/* Its empty cells look like the headings around them, not like body cells. */
+tr.filter-row th,
+tr.filter-row td {
     border-bottom: 1px solid var(--border);
+    background: none;
 }
 
 .filter-input {
@@ -611,7 +636,7 @@ tr:hover .delete-btn,
 
 .batch-input {
     padding: 5px 8px;
-    border: 1px solid var(--text-faint);
+    border: 1px solid var(--text-muted);
     border-radius: 4px;
     font-family: inherit;
     font-size: 0.85rem;
@@ -676,7 +701,7 @@ tr:hover .delete-btn,
     padding: 6px 14px;
     background: 0 0;
     color: var(--text-subtle);
-    border: 1px solid var(--text-faint);
+    border: 1px solid var(--text-muted);
     border-radius: 6px;
     font-size: 0.85rem;
     font-weight: 500;
@@ -724,7 +749,6 @@ td.batch-check {
     .delete-btn {
         min-width: 40px;
         min-height: 44px;
-        color: var(--text-muted);
         opacity: 1;
     }
     td:has(> .delete-btn) {
@@ -768,7 +792,8 @@ td.batch-check {
     .th-sort-btn {
         padding: 11px 8px;
     }
-    .filter-row th {
+    .filter-row th,
+    .filter-row td {
         padding: 5px 4px 8px;
     }
     /* Compact headings and dates leave the width to descriptions and notes. */

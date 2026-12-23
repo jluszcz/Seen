@@ -334,6 +334,14 @@ export function editorLabel(field, description) {
     return `Edit ${field} of ${description || 'new entry'}`;
 }
 
+// The accessible name of the button that opens an inline editor. It replaces
+// the button's content, so it has to repeat the value shown there. For a
+// description, the entry's name already is that value.
+export function editButtonLabel(field, description, value) {
+    const label = editorLabel(field, description);
+    return field === 'description' ? label : `${label}: ${value || 'empty'}`;
+}
+
 // Failed inline saves are a Map from cellKey to
 //   { id, field, name, value, message, signedOut, unconfirmed, open }
 // where `value` is the text that failed to save, `name` the row's description,

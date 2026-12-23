@@ -29,6 +29,7 @@ import {
     settleWithLimit,
     errorFrom,
     editorLabel,
+    editButtonLabel,
     cellKey,
     recordFailedSave,
     discardFailedSave,
@@ -950,5 +951,27 @@ describe('editorLabel', () => {
 
     it('names an entry that has no description yet', () => {
         expect(editorLabel('description', '')).toBe('Edit description of new entry');
+    });
+});
+
+describe('editButtonLabel', () => {
+    it('names the field, the entry and the value', () => {
+        expect(editButtonLabel('date', 'Alice', 'Apr 12, 2026')).toBe(
+            'Edit date of Alice: Apr 12, 2026',
+        );
+    });
+
+    it('says when there is no value', () => {
+        expect(editButtonLabel('notes', 'Bob', null)).toBe('Edit notes of Bob: empty');
+    });
+
+    it('does not repeat a description', () => {
+        expect(editButtonLabel('description', 'Alice', 'Alice')).toBe('Edit description of Alice');
+    });
+
+    it('names an entry that has no description yet', () => {
+        expect(editButtonLabel('date', '', 'Apr 12, 2026')).toBe(
+            'Edit date of new entry: Apr 12, 2026',
+        );
     });
 });
